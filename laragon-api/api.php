@@ -1,0 +1,99 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/lib/helpers.php';
+require_once __DIR__ . '/handlers/auth.php';
+require_once __DIR__ . '/handlers/vendors.php';
+require_once __DIR__ . '/handlers/catalog.php';
+require_once __DIR__ . '/handlers/sales.php';
+
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if (in_array($origin, ALLOWED_ORIGINS, true)) {
+    header('Access-Control-Allow-Origin: ' . $origin);
+    header('Access-Control-Allow-Credentials: true');
+    header('Vary: Origin');
+}
+header('Access-Control-Allow-Headers: Content-Type');
+header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+header('Content-Type: application/json; charset=utf-8');
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(204);
+    exit;
+}
+
+$isSecure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+session_set_cookie_params([
+    'lifetime' => 0,
+    'path' => '/',
+    'secure' => $isSecure,
+    'httponly' => true,
+    'samesite' => 'Lax',
+]);
+session_start();
+
+try {
+    $action = $_GET['action'] ?? '';
+    $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+    // Auth & Employees
+    if ($action === 'me') handle_me();
+    if ($action === 'login' && $method === 'POST') handle_login();
+    if ($action === 'logout' && $method === 'POST') handle_logout();
+    if ($action === 'users') handle_users();
+    if ($action === 'create_user' && $method === 'POST') handle_create_user();
+    if ($action === 'change_password' && $method === 'POST') handle_change_password();
+    if ($action === 'update_profile' && $method === 'POST') handle_update_profile();
+
+    // Vendors (Suppliers)
+    if ($action === 'vendors') handle_vendors();
+    if ($action === 'vendor_save' && $method === 'POST') handle_vendor_save();
+    if ($action === 'vendor_delete' && $method === 'POST') handle_vendor_delete();
+
+    // Products, Variants & Categories
+    if ($action === 'catalog') handle_catalog();
+    if ($action === 'product_save' && $method === 'POST') handle_product_save();
+    if ($action === 'product_photo_upload' && $method === 'POST') handle_product_photo_upload();
+    if ($action === 'product_photo_delete' && $method === 'POST') handle_product_photo_delete();
+    if ($action === 'variant_save' && $method === 'POST') handle_variant_save();
+    if ($action === 'variant_photo_upload' && $method === 'POST') handle_variant_photo_upload();
+    if ($action === 'variant_photo_delete' && $method === 'POST') handle_variant_photo_delete();
+    if ($action === 'variant_toggle' && $method === 'POST') handle_variant_toggle();
+
+    // Inventory Movements
+    if ($action === 'movements') handle_movements();
+    if ($action === 'movement_create' && $method === 'POST') handle_movement_create();
+
+    // Sales & Payments
+    if ($action === 'sales') handle_sales();
+    if ($action === 'sale_create' && $method === 'POST') handle_sale_create();
+    if ($action === 'sale_status' && $method === 'POST') handle_sale_status();
+
+    // Full bootstrap snapshot for authenticated sessions
+    if ($action === 'bootstrap') {
+        $user = currentUser();
+        if (!$user) {
+            ok(['user' => null]);
+        }
+        $snap = catalog_snapshot();
+        ok([
+            'user' => $user,
+            'categories' => $snap['categories'],
+            'products' => $snap['products'],
+            'variants' => $snap['variants'],
+            'vendors' => array_map('vendor_row', db()->query('SELECT ' . VENDOR_COLUMNS . ' FROM vendor ORDER BY last_name, first_name, vendor_id')->fetchAll()),
+            'movements' => list_movements(),
+            'sales' => list_sales(),
+        ]);
+    }
+
+    fail('Unknown API action.', 404);
+} catch (ApiException $e) {
+    respond(['success' => false, 'message' => $e->getMessage()], $e->status);
+} catch (Throwable $e) {
+    error_log('[SweetSync API] ' . $e->getMessage());
+    respond([
+        'success' => false,
+        'message' => 'A server error occurred. Check the PHP error log and database connection.',
+    ], 500);
+}

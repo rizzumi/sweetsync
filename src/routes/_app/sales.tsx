@@ -1,0 +1,497 @@
+import { useMemo, useState } from 'react'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import {
+  Ban,
+  CheckCircle2,
+  Download,
+  MoreHorizontal,
+  Plus,
+  ReceiptText,
+  Search,
+} from 'lucide-react'
+import { toast } from 'sonner'
+
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { PageHeader, StatusBadge } from '@/components/sweetsync/parts'
+import { ReceiptDialog } from '@/components/sweetsync/receipt'
+import {
+  PAYMENT_METHOD_LABELS,
+  SALE_STATUS_LABELS,
+  type DbPaymentMethod,
+  type DbSale,
+  type DbSaleStatus,
+} from '@/lib/fixtures'
+import { formatDate, formatPeso, formatTime } from '@/lib/format'
+import { useSweetSync } from '@/lib/store'
+
+export const Route = createFileRoute('/_app/sales')({
+  head: () => ({ meta: [{ title: 'Sales History · SweetSync' }] }),
+  component: SalesHistoryPage,
+})
+
+type PeriodFilter = 'all' | 'today' | 'week' | 'month'
+
+const PERIODS: { value: PeriodFilter; label: string }[] = [
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'Last 7 days' },
+  { value: 'month', label: 'Last 30 days' },
+  { value: 'all', label: 'All time' },
+]
+
+const PAGE_SIZE = 12
+
+function SalesHistoryPage() {
+  const { sales, user, settings, updateSaleStatus } = useSweetSync()
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState<'all' | DbSaleStatus>('all')
+  const [method, setMethod] = useState<'all' | DbPaymentMethod>('all')
+  const [period, setPeriod] = useState<PeriodFilter>('month')
+  const [page, setPage] = useState(1)
+  const [receipt, setReceipt] = useState<DbSale | null>(null)
+  const isOwner = user?.role === 'owner'
+
+  const filtered = useMemo(() => {
+    const now = new Date()
+    const start = new Date(now)
+    start.setHours(0, 0, 0, 0)
+    if (period === 'week') start.setDate(start.getDate() - 6)
+    if (period === 'month') start.setDate(start.getDate() - 29)
+    const q = query.trim().toLowerCase()
+    return sales.filter((sale) => {
+      if (period !== 'all' && new Date(sale.sale_date) < start) return false
+      if (status !== 'all' && sale.sale_status !== status) return false
+      if (method !== 'all' && sale.payment_method !== method) return false
+      if (!q) return true
+      return (
+        sale.receipt_no.toLowerCase().includes(q) ||
+        sale.employee_name.toLowerCase().includes(q) ||
+        (sale.reference_no ?? '').toLowerCase().includes(q) ||
+        sale.items.some(
+          (item) =>
+            item.product_name.toLowerCase().includes(q) ||
+            item.variant_name.toLowerCase().includes(q) ||
+            item.sku.toLowerCase().includes(q),
+        )
+      )
+    })
+  }, [sales, query, status, method, period])
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const rows = filtered.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE,
+  )
+
+  const completedSales = filtered.filter((s) => s.sale_status === 'completed')
+  const completedTotal = completedSales.reduce((sum, s) => sum + s.total_due, 0)
+  const draftTotal = filtered
+    .filter((s) => s.sale_status === 'draft')
+    .reduce((sum, s) => sum + s.total_due, 0)
+
+  const hasFilters =
+    query !== '' || status !== 'all' || method !== 'all' || period !== 'month'
+
+  const resetFilters = () => {
+    setQuery('')
+    setStatus('all')
+    setMethod('all')
+    setPeriod('month')
+    setPage(1)
+  }
+
+  const changeStatus = async (sale: DbSale, next: DbSaleStatus) => {
+    try {
+      await updateSaleStatus(sale.sale_id, next, sale.payment_method)
+      const messages: Record<DbSaleStatus, string> = {
+        completed: `${sale.receipt_no} completed · stock deducted`,
+        draft: `${sale.receipt_no} marked as draft`,
+        voided: `${sale.receipt_no} voided · stock returned to inventory`,
+      }
+      toast.success(messages[next])
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Unable to update sale status.',
+      )
+    }
+  }
+
+  const exportCsv = () => {
+    const header = [
+      'Receipt No.',
+      'Date',
+      'Transaction Type',
+      'Items',
+      'Payment Method',
+      'Status',
+      'Subtotal',
+      'Discount',
+      'Total Due',
+      'Reference / Note',
+      'Recorded By',
+    ]
+    const escape = (value: string | number) =>
+      `"${String(value).replace(/"/g, '""')}"`
+    const body = filtered.map((sale) =>
+      [
+        sale.receipt_no,
+        new Date(sale.sale_date).toLocaleString('en-PH'),
+        'Walk-in customer',
+        sale.items
+          .map(
+            (item) =>
+              `${item.qty}x ${item.product_name} (${item.variant_name})`,
+          )
+          .join('; '),
+        PAYMENT_METHOD_LABELS[sale.payment_method] ?? sale.payment_method,
+        SALE_STATUS_LABELS[sale.sale_status],
+        sale.subtotal.toFixed(2),
+        sale.discount.toFixed(2),
+        sale.total_due.toFixed(2),
+        sale.reference_no ?? '',
+        sale.employee_name,
+      ]
+        .map(escape)
+        .join(','),
+    )
+    const blob = new Blob(
+      [[header.map(escape).join(','), ...body].join('\n')],
+      {
+        type: 'text/csv;charset=utf-8',
+      },
+    )
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `sweetsync-sales-${new Date().toISOString().slice(0, 10)}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div className="mx-auto max-w-content space-y-6 animate-fade-in-up">
+      <PageHeader
+        eyebrow="Counter"
+        title="Sales History"
+        description="Every recorded walk-in transaction and receipt from the MySQL sale table."
+        actions={
+          <>
+            <Button
+              variant="outline"
+              onClick={exportCsv}
+              disabled={!filtered.length}
+            >
+              <Download /> Export CSV
+            </Button>
+            <Button asChild>
+              <Link to="/sale/new">
+                <Plus /> Record New Sale
+              </Link>
+            </Button>
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <Summary
+          label="Completed sales"
+          value={formatPeso(completedTotal)}
+          hint={`${completedSales.length} completed receipt${completedSales.length === 1 ? '' : 's'}`}
+        />
+        <Summary
+          label="Draft / Pending transactions"
+          value={formatPeso(draftTotal)}
+          hint="Awaiting completion & stock deduction"
+        />
+        <Summary
+          label="Matching receipts"
+          value={String(filtered.length)}
+          hint="In current filter range"
+        />
+      </div>
+
+      <div className="rounded-xl border bg-card">
+        <div className="flex flex-col gap-3 border-b p-4 md:flex-row md:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setPage(1)
+              }}
+              placeholder="Search receipt no. (AY-1001), product variant, SKU, cashier, or reference…"
+              aria-label="Search transactions"
+              className="pl-10"
+            />
+          </div>
+          <div className="grid grid-cols-3 gap-2.5 md:flex">
+            <Select
+              value={period}
+              onValueChange={(value) => {
+                setPeriod(value as PeriodFilter)
+                setPage(1)
+              }}
+            >
+              <SelectTrigger className="h-10.5 md:w-40" aria-label="Period">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PERIODS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={status}
+              onValueChange={(value) => {
+                setStatus(value as typeof status)
+                setPage(1)
+              }}
+            >
+              <SelectTrigger className="h-10.5 md:w-44" aria-label="Sale status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                <SelectItem value="completed">Completed</SelectItem>
+                <SelectItem value="draft">Draft / Pending</SelectItem>
+                <SelectItem value="voided">Voided</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={method}
+              onValueChange={(value) => {
+                setMethod(value as typeof method)
+                setPage(1)
+              }}
+            >
+              <SelectTrigger
+                className="h-10.5 md:w-44"
+                aria-label="Payment method"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All payment methods</SelectItem>
+                {(
+                  Object.keys(PAYMENT_METHOD_LABELS) as DbPaymentMethod[]
+                ).map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {PAYMENT_METHOD_LABELS[m]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          {hasFilters ? (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              Clear filters
+            </Button>
+          ) : null}
+        </div>
+
+        {rows.length === 0 ? (
+          <div className="px-6 py-14 text-center">
+            <p className="text-[16px] font-semibold">
+              No sales transactions match these filters.
+            </p>
+            <p className="mt-1 text-[14px] text-muted-foreground">
+              Record a new sale at the counter or clear your search filters.
+            </p>
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-5">Receipt</TableHead>
+                <TableHead>Cashier</TableHead>
+                <TableHead className="hidden md:table-cell">Items</TableHead>
+                <TableHead className="hidden sm:table-cell">Payment</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Total Due</TableHead>
+                <TableHead className="w-12 pr-5">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((sale) => (
+                <TableRow key={sale.sale_id}>
+                  <TableCell className="pl-5">
+                    <button
+                      type="button"
+                      onClick={() => setReceipt(sale)}
+                      className="text-left text-[15px] font-bold text-primary-deep hover:underline"
+                    >
+                      {sale.receipt_no}
+                    </button>
+                    <p className="text-[12.5px] text-muted-foreground">
+                      {formatDate(sale.sale_date)} · {formatTime(sale.sale_date)}
+                    </p>
+                  </TableCell>
+                  <TableCell>
+                    <p className="font-semibold">Walk-in counter</p>
+                    <p className="text-[12.5px] text-muted-foreground">
+                      Cashier: {sale.employee_name}
+                    </p>
+                  </TableCell>
+                  <TableCell className="hidden max-w-[300px] md:table-cell">
+                    <p className="truncate text-muted-foreground">
+                      {sale.items
+                        .map(
+                          (item) =>
+                            `${item.qty}× ${item.product_name} (${item.variant_name})`,
+                        )
+                        .join(', ')}
+                    </p>
+                  </TableCell>
+                  <TableCell className="hidden sm:table-cell">
+                    <span className="font-medium">
+                      {PAYMENT_METHOD_LABELS[sale.payment_method] ??
+                        sale.payment_method}
+                    </span>
+                    {sale.reference_no ? (
+                      <p className="truncate text-[12px] text-muted-foreground">
+                        {sale.reference_no}
+                      </p>
+                    ) : null}
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge status={sale.sale_status} />
+                  </TableCell>
+                  <TableCell className="tabular text-right text-[15px] font-bold">
+                    {formatPeso(sale.total_due)}
+                    {sale.discount > 0 ? (
+                      <p className="text-[11.5px] font-normal text-success">
+                        -{formatPeso(sale.discount)} disc.
+                      </p>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="pr-5">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Actions for ${sale.receipt_no}`}
+                        >
+                          <MoreHorizontal />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => setReceipt(sale)}>
+                          <ReceiptText /> View &amp; print receipt
+                        </DropdownMenuItem>
+                        {sale.sale_status === 'draft' ? (
+                          <DropdownMenuItem
+                            onSelect={() => changeStatus(sale, 'completed')}
+                          >
+                            <CheckCircle2 /> Complete &amp; deduct stock
+                          </DropdownMenuItem>
+                        ) : null}
+                        {isOwner && sale.sale_status !== 'voided' ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => changeStatus(sale, 'voided')}
+                              className="text-destructive focus:text-destructive"
+                            >
+                              <Ban /> Void sale (returns stock)
+                            </DropdownMenuItem>
+                          </>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+
+        {filtered.length > PAGE_SIZE ? (
+          <div className="flex items-center justify-between border-t px-5 py-3.5 text-[13.5px] text-muted-foreground">
+            <p>
+              Showing {(currentPage - 1) * PAGE_SIZE + 1}–
+              {Math.min(currentPage * PAGE_SIZE, filtered.length)} of{' '}
+              {filtered.length}
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage === 1}
+                onClick={() => setPage(currentPage - 1)}
+              >
+                Previous
+              </Button>
+              <span>
+                Page {currentPage} of {pageCount}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage === pageCount}
+                onClick={() => setPage(currentPage + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <ReceiptDialog
+        sale={receipt}
+        settings={settings}
+        onClose={() => setReceipt(null)}
+      />
+    </div>
+  )
+}
+
+function Summary({
+  label,
+  value,
+  hint,
+}: {
+  label: string
+  value: string
+  hint: string
+}) {
+  return (
+    <div className="rounded-xl border bg-card p-5">
+      <p className="text-[13.5px] font-medium text-muted-foreground">{label}</p>
+      <p className="tabular mt-2 text-[24px] font-bold sm:text-[26px]">
+        {value}
+      </p>
+      <p className="mt-1 text-[13px] text-muted-foreground">{hint}</p>
+    </div>
+  )
+}

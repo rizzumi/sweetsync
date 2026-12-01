@@ -1,0 +1,458 @@
+import { useEffect, useState } from 'react'
+import {
+  Link,
+  Outlet,
+  createFileRoute,
+  useLocation,
+  useNavigate,
+} from '@tanstack/react-router'
+import {
+  Bell,
+  ChevronDown,
+  History,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Plus,
+  Settings,
+  ShieldCheck,
+  Truck,
+  Users,
+} from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import { BrandLockup, LogoMark } from '@/components/sweetsync/brand'
+import {
+  NAV_GROUPS,
+  findNavItem,
+  type NavItem,
+} from '@/components/sweetsync/nav'
+import { initials } from '@/lib/format'
+import { useSweetSync, type SessionUser } from '@/lib/store'
+import { cn } from '@/lib/utils'
+
+export const Route = createFileRoute('/_app')({
+  component: AppLayout,
+})
+
+function AppLayout() {
+  const { ready, user, settings, signOut } = useSweetSync()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
+
+  useEffect(() => {
+    if (ready && !user) void navigate({ to: '/', replace: true })
+  }, [ready, user, navigate])
+
+  if (!ready || !user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-3.5 text-muted-foreground">
+          <LogoMark
+            className="h-16 w-16 animate-pulse motion-reduce:animate-none"
+            logoUrl={settings.logoUrl}
+          />
+          <p className="text-[14px] font-medium tracking-wide">
+            Opening the SweetSync counter…
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  const handleSignOut = () => {
+    void signOut()
+    void navigate({ to: '/', replace: true })
+  }
+
+  const ownerOnlyBlocked =
+    findNavItem(location.pathname)?.ownerOnly && user.role !== 'owner'
+
+  return (
+    <div className="flex min-h-screen bg-background">
+      <aside className="sticky top-0 hidden h-screen w-[284px] shrink-0 flex-col bg-gradient-burgundy text-sidebar-foreground lg:flex">
+        <div className="px-6 pb-5 pt-7">
+          <Link to="/dashboard" aria-label="SweetSync dashboard">
+            <BrandLockup
+              variant="dark"
+              subtitle={settings.name}
+              logoUrl={settings.logoUrl}
+            />
+          </Link>
+        </div>
+        <div className="px-5 pb-3">
+          <Button
+            asChild
+            size="lg"
+            className="h-12 w-full bg-sidebar-primary text-[15px] font-semibold text-sidebar-primary-foreground shadow-sm hover:bg-sidebar-primary/90"
+          >
+            <Link to="/sale/new">
+              <Plus className="h-5 w-5" /> Record New Sale
+            </Link>
+          </Button>
+        </div>
+        <SidebarNav user={user} />
+        <SidebarAccount user={user} onSignOut={handleSignOut} />
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar
+          user={user}
+          onOpenMenu={() => setMenuOpen(true)}
+          onSignOut={handleSignOut}
+        />
+        <main className="flex-1 px-5 pb-32 pt-6 sm:px-7 lg:px-9 lg:pb-12">
+          {ownerOnlyBlocked ? <OwnerOnly /> : <Outlet />}
+        </main>
+      </div>
+
+      <MobileNav onOpenMenu={() => setMenuOpen(true)} />
+
+      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+        <SheetContent
+          side="left"
+          className="w-[296px] border-sidebar-border bg-gradient-burgundy p-0 text-sidebar-foreground"
+        >
+          <SheetHeader className="px-6 pt-7">
+            <SheetTitle className="sr-only">SweetSync navigation</SheetTitle>
+            <SheetDescription className="sr-only">
+              Pages available to your account
+            </SheetDescription>
+            <Link to="/dashboard" onClick={() => setMenuOpen(false)}>
+              <BrandLockup
+                variant="dark"
+                subtitle={settings.name}
+                logoUrl={settings.logoUrl}
+              />
+            </Link>
+          </SheetHeader>
+          <SidebarNav user={user} onNavigate={() => setMenuOpen(false)} />
+          <SidebarAccount user={user} onSignOut={handleSignOut} />
+        </SheetContent>
+      </Sheet>
+    </div>
+  )
+}
+
+function SidebarNav({
+  user,
+  onNavigate,
+}: {
+  user: SessionUser
+  onNavigate?: () => void
+}) {
+  return (
+    <nav
+      aria-label="Main"
+      className="flex-1 space-y-6 overflow-y-auto px-4 py-5"
+    >
+      {NAV_GROUPS.map((group) => {
+        const items = group.items.filter(
+          (item) => !item.ownerOnly || user.role === 'owner',
+        )
+        if (!items.length) return null
+        return (
+          <div key={group.label}>
+            <p className="px-3.5 pb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-sidebar-foreground/50">
+              {group.label}
+            </p>
+            <ul className="space-y-1">
+              {items.map((item) => (
+                <li key={item.to}>
+                  <SidebarLink item={item} onNavigate={onNavigate} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+    </nav>
+  )
+}
+
+function SidebarLink({
+  item,
+  onNavigate,
+}: {
+  item: NavItem
+  onNavigate?: () => void
+}) {
+  const Icon = item.icon
+  return (
+    <Link
+      to={item.to}
+      onClick={onNavigate}
+      className="group relative flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-[14.5px] font-medium text-sidebar-foreground/80 transition-colors hover:bg-sidebar-accent/65 hover:text-sidebar-foreground motion-reduce:transition-none data-[status=active]:bg-sidebar-primary/18 data-[status=active]:font-semibold data-[status=active]:text-sidebar-foreground"
+    >
+      {({ isActive }) => (
+        <>
+          <span
+            aria-hidden
+            className={cn(
+              'absolute left-0 top-1/2 h-6 w-[3.5px] -translate-y-1/2 rounded-r-full bg-gold transition-opacity',
+              isActive ? 'opacity-100' : 'opacity-0',
+            )}
+          />
+          <Icon
+            className={cn(
+              'h-5 w-5',
+              isActive
+                ? 'text-gold'
+                : 'text-sidebar-foreground/65 group-hover:text-gold',
+            )}
+          />
+          {item.label}
+        </>
+      )}
+    </Link>
+  )
+}
+
+function SidebarAccount({
+  user,
+  onSignOut,
+}: {
+  user: SessionUser
+  onSignOut: () => void
+}) {
+  return (
+    <div className="border-t border-sidebar-border/60 p-4">
+      <div className="flex items-center gap-3 rounded-xl bg-sidebar-accent/55 px-3 py-2.5">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sidebar-primary text-[13.5px] font-bold text-sidebar-primary-foreground">
+          {initials(user.name)}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[14px] font-semibold">{user.name}</p>
+          <p className="flex items-center gap-1.5 text-[12px] text-sidebar-foreground/65">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {user.role === 'owner' ? 'Owner / Admin' : 'Staff'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onSignOut}
+          aria-label="Sign out"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:outline-2 focus-visible:outline-sidebar-ring"
+        >
+          <LogOut className="h-4.5 w-4.5" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function TopBar({
+  user,
+  onOpenMenu,
+  onSignOut,
+}: {
+  user: SessionUser
+  onOpenMenu: () => void
+  onSignOut: () => void
+}) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { variants, sales, settings, getVariantThreshold } = useSweetSync()
+  const current = findNavItem(location.pathname)
+  const lowStock = variants.filter(
+    (v) => v.is_active && v.stock_qty <= getVariantThreshold(v.variant_id),
+  )
+  const pending = sales.filter((s) => s.sale_status === 'draft')
+  const alertCount = lowStock.length + (pending.length ? 1 : 0)
+
+  return (
+    <header className="sticky top-0 z-30 flex h-18 items-center gap-3.5 border-b bg-background/90 px-5 backdrop-blur sm:px-7 lg:px-9">
+      <button
+        type="button"
+        onClick={onOpenMenu}
+        aria-label="Open navigation"
+        className="flex h-10 w-10 items-center justify-center rounded-lg text-foreground hover:bg-accent lg:hidden"
+      >
+        <Menu className="h-5.5 w-5.5" />
+      </button>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[17px] font-semibold leading-tight">
+          {current?.label ?? 'SweetSync'}
+        </p>
+        <p className="hidden truncate text-[13px] text-muted-foreground sm:block">
+          {current?.description ?? settings.name}
+        </p>
+      </div>
+
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Notifications (${alertCount})`}
+            className="relative flex h-10.5 w-10.5 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <Bell className="h-5 w-5" />
+            {alertCount ? (
+              <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10.5px] font-bold text-primary-foreground">
+                {alertCount}
+              </span>
+            ) : null}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-88 p-0">
+          <div className="border-b px-4 py-3.5">
+            <p className="text-[14.5px] font-semibold">Notifications</p>
+          </div>
+          {alertCount === 0 ? (
+            <div className="px-4 py-7 text-center">
+              <p className="text-[14px] font-medium">
+                You&apos;re all caught up
+              </p>
+              <p className="mt-1 text-[12.5px] text-muted-foreground">
+                New low-stock and draft transaction alerts will appear here.
+              </p>
+            </div>
+          ) : (
+            <ul className="max-h-88 divide-y overflow-y-auto">
+              {pending.length ? (
+                <li className="px-4 py-3.5">
+                  <p className="text-[13.5px] font-medium">
+                    {pending.length} draft / pending sale
+                    {pending.length === 1 ? '' : 's'}
+                  </p>
+                  <p className="text-[12.5px] text-muted-foreground">
+                    Awaiting completion in Sales History
+                  </p>
+                </li>
+              ) : null}
+              {lowStock.slice(0, 12).map((variant) => (
+                <li key={variant.variant_id} className="px-4 py-3.5">
+                  <p className="text-[13.5px] font-medium">
+                    {variant.product_name} · {variant.variant_name}
+                  </p>
+                  <p className="text-[12px] text-muted-foreground">
+                    {variant.stock_qty <= 0
+                      ? 'Out of stock · record production or restock'
+                      : `Only ${variant.stock_qty} left · threshold ${getVariantThreshold(variant.variant_id)}`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </PopoverContent>
+      </Popover>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className="flex items-center gap-2.5 rounded-full border bg-card py-1.5 pl-1.5 pr-3 transition-colors hover:bg-accent"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-[12px] font-bold text-primary-foreground">
+              {initials(user.name)}
+            </span>
+            <span className="hidden text-[14px] font-medium sm:block">
+              {user.name.split(' ')[0]}
+            </span>
+            <ChevronDown className="hidden h-4 w-4 text-muted-foreground sm:block" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <div className="px-3 py-2">
+            <p className="text-[14px] font-semibold">{user.name}</p>
+            <p className="text-[12.5px] text-muted-foreground">
+              @{user.username}
+            </p>
+          </div>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => void navigate({ to: '/settings' })}>
+            <Settings /> Profile &amp; settings
+          </DropdownMenuItem>
+          {user.role === 'owner' ? (
+            <DropdownMenuItem onSelect={() => void navigate({ to: '/users' })}>
+              <Users /> Users &amp; roles
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={onSignOut}
+            className="text-destructive focus:text-destructive"
+          >
+            <LogOut /> Sign out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </header>
+  )
+}
+
+function MobileNav({ onOpenMenu }: { onOpenMenu: () => void }) {
+  const itemClass =
+    'flex w-[72px] flex-col items-center gap-1 px-1 py-2.5 text-[11.5px] font-medium text-muted-foreground data-[status=active]:text-primary'
+  return (
+    <nav
+      aria-label="Quick"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+    >
+      <div className="mx-auto flex max-w-md items-end justify-around px-2">
+        <Link to="/dashboard" className={itemClass}>
+          <LayoutDashboard className="h-5 w-5" />
+          Home
+        </Link>
+        <Link to="/sales" className={itemClass}>
+          <History className="h-5 w-5" />
+          Sales
+        </Link>
+        <Link
+          to="/sale/new"
+          aria-label="Record a new sale"
+          className="-mt-5 flex flex-col items-center gap-1 text-[11.5px] font-semibold text-primary"
+        >
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background">
+            <Plus className="h-6 w-6" />
+          </span>
+          New Sale
+        </Link>
+        <Link to="/customers" className={itemClass}>
+          <Truck className="h-5 w-5" />
+          Vendors
+        </Link>
+        <button type="button" onClick={onOpenMenu} className={itemClass}>
+          <Menu className="h-5 w-5" />
+          More
+        </button>
+      </div>
+    </nav>
+  )
+}
+
+function OwnerOnly() {
+  return (
+    <div className="mx-auto mt-16 max-w-md rounded-xl border bg-card p-8 text-center">
+      <ShieldCheck className="mx-auto h-9 w-9 text-primary" />
+      <h1 className="mt-3 text-xl font-semibold">Owner access only</h1>
+      <p className="mt-2 text-[14.5px] text-muted-foreground">
+        This page is limited to the owner account. Ask the owner if you need
+        access.
+      </p>
+      <Button asChild className="mt-6">
+        <Link to="/dashboard">Back to dashboard</Link>
+      </Button>
+    </div>
+  )
+}

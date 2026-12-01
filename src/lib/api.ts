@@ -1,8 +1,10 @@
 /**
  * Centralized API Client for SweetSync
  *
- * Ready for local Laragon PHP API today and Node.js / Express + Railway MySQL REST APIs later.
- * Database credentials and secret keys are NEVER stored in the frontend.
+ * All browser requests go through the same-origin `/api/proxy` route on the
+ * TanStack Start server, which forwards them to the PHP backend (`PHP_API_URL`)
+ * and keeps `PHPSESSID` as a first-party same-origin cookie.
+ * Database credentials, internal URLs, and secret keys are NEVER in the client.
  */
 
 import type {
@@ -17,8 +19,9 @@ import type {
   MovementType,
 } from './fixtures'
 
-export const API_URL =
-  import.meta.env.VITE_API_URL || 'http://localhost/sweetsync-api/api.php'
+export const API_URL = '/api/proxy'
+
+const CSRF_HEADER_VALUE = 'SweetSync'
 
 export type ApiUser = {
   employee_id: number
@@ -48,12 +51,19 @@ async function request<T>(
   action: string,
   body?: Record<string, unknown>,
 ): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  }
+  if (body) {
+    headers['Content-Type'] = 'application/json'
+    headers['X-Requested-With'] = CSRF_HEADER_VALUE
+  }
   const response = await fetch(
     `${API_URL}?action=${encodeURIComponent(action)}`,
     {
       method: body ? 'POST' : 'GET',
-      credentials: 'include',
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      credentials: 'same-origin',
+      headers,
       body: body ? JSON.stringify(body) : undefined,
     },
   )
@@ -72,7 +82,11 @@ async function requestForm<T>(
     `${API_URL}?action=${encodeURIComponent(action)}`,
     {
       method: 'POST',
-      credentials: 'include',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-Requested-With': CSRF_HEADER_VALUE,
+      },
       body: formData,
     },
   )

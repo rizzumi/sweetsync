@@ -82,7 +82,8 @@ function product_uploads_dir(): string {
 function product_uploads_base_url(): string {
     $custom = env_or('UPLOAD_BASE_URL', '');
     if ($custom !== '') return rtrim($custom, '/');
-    $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+    $forwardedProto = strtolower(trim(explode(',', (string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));
+    $scheme = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || $forwardedProto === 'https') ? 'https' : 'http';
     $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
     $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/sweetsync-api/api.php')), '/');
     return $scheme . '://' . $host . $scriptDir . '/uploads/products';

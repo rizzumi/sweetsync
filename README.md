@@ -28,7 +28,20 @@ pnpm install
 pnpm dev
 ```
 
-Open `http://localhost:3000`. By default the frontend calls `http://localhost/sweetsync-api/api.php`. To override the API endpoint, copy `.env.example` to `.env.local` and set `VITE_API_URL`.
+Open `http://localhost:3000`. All browser API requests go through the same-origin `/api/proxy` route on the TanStack Start server (`src/routes/api.proxy.ts`), which forwards requests and session cookies to the PHP API (`PHP_API_URL`, defaulting to `http://localhost/sweetsync-api/api.php` in local development).
+
+### Railway Production Deployment (Same-Origin Session Proxy)
+
+In production on Railway, configure these **server-only** environment variables:
+
+- **Frontend service** (`sweetsync-frontend-production`):
+  - `PHP_API_URL=http://<php-service-name>.railway.internal/api.php` *(recommended Railway private networking; or `https://sweetsync-production.up.railway.app/api.php`)*
+  - `PUBLIC_APP_ORIGIN=https://sweetsync-frontend-production.up.railway.app`
+- **PHP Backend service** (`sweetsync-production`):
+  - `SESSION_SAVE_PATH=/data/php-sessions` *(path on your persistent Railway Volume so sessions survive restarts)*
+  - `SESSION_SAMESITE=Lax`
+  - `UPLOAD_DIR=/data/uploads/products`
+  - `UPLOAD_BASE_URL=https://sweetsync-production.up.railway.app/uploads/products`
 
 ### Working Features Connected to MySQL
 

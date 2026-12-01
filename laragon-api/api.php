@@ -14,21 +14,55 @@ if (in_array($origin, ALLOWED_ORIGINS, true)) {
     header('Access-Control-Allow-Credentials: true');
     header('Vary: Origin');
 }
-header('Access-Control-Allow-Headers: Content-Type');
+header('Access-Control-Allow-Headers: Content-Type, X-Requested-With');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, private');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
     exit;
 }
 
-$isSecure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+$forwardedProto = strtolower(trim(explode(',', (string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));
+$isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || $forwardedProto === 'https';
+
+// Persistent session storage for Railway (point SESSION_SAVE_PATH to your Railway Volume,
+// e.g. /data/php-sessions, so logins survive container restarts and redeploys).
+$sessionSavePath = trim(env_or('SESSION_SAVE_PATH', ''));
+if ($sessionSavePath !== '') {
+    if (!is_dir($sessionSavePath)) {
+        @mkdir($sessionSavePath, 0700, true);
+    }
+    if (is_dir($sessionSavePath) && is_writable($sessionSavePath)) {
+        $denyHtaccess = rtrim($sessionSavePath, '/\\') . '/.htaccess';
+        if (!is_file($denyHtaccess)) {
+            @file_put_contents($denyHtaccess, "Require all denied\nDeny from all\n");
+        }
+        session_save_path($sessionSavePath);
+    } else {
+        error_log('[SweetSync API] SESSION_SAVE_PATH is not writable: ' . $sessionSavePath);
+    }
+}
+
+$sessionLifetime = max(1800, (int)env_or('SESSION_LIFETIME', '28800')); // default 8 hours
+ini_set('session.gc_maxlifetime', (string)$sessionLifetime);
+ini_set('session.use_strict_mode', '1');
+ini_set('session.use_only_cookies', '1');
+
+$requestedSameSite = ucfirst(strtolower(trim(env_or('SESSION_SAMESITE', 'Lax'))));
+if (!in_array($requestedSameSite, ['Lax', 'Strict', 'None'], true)) {
+    $requestedSameSite = 'Lax';
+}
+if ($requestedSameSite === 'None' && !$isSecure) {
+    $requestedSameSite = 'Lax';
+}
+
 session_set_cookie_params([
     'lifetime' => 0,
     'path' => '/',
     'secure' => $isSecure,
     'httponly' => true,
-    'samesite' => 'None',
+    'samesite' => $requestedSameSite,
 ]);
 session_start();
 

@@ -4,9 +4,13 @@ declare(strict_types=1);
 /*
  * SweetSync API configuration.
  *
- * Database credentials live ONLY on the server. The React frontend never sees them.
+ * Database credentials and third-party gateway keys live ONLY on the server.
+ * The React frontend never sees them.
  * Local Laragon defaults are used unless environment variables are provided
- * (useful later for Railway: set DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS, ALLOWED_ORIGINS).
+ * (Railway PHP backend env vars: DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS,
+ *  ALLOWED_ORIGINS, FRONTEND_URL, XENDIT_SECRET_KEY [Test Mode xnd_development_...],
+ *  XENDIT_WEBHOOK_TOKEN, optional XENDIT_CHANNELS_GCASH / XENDIT_CHANNELS_BANK_TRANSFER /
+ *  XENDIT_CHANNELS_CARD).
  */
 
 function env_or(string $key, string $default): string {

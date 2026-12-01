@@ -71,11 +71,16 @@ function list_sales(int $limit = 300): array {
         ];
     }
 
+    $xenditBySale = function_exists('list_latest_xendit_sessions_by_sale')
+        ? list_latest_xendit_sessions_by_sale($saleIds)
+        : [];
+
     $out = [];
     foreach ($salesRows as $sr) {
         $sid = (int)$sr['sale_id'];
         $items = $itemsBySale[$sid] ?? [];
         $payments = $paymentsBySale[$sid] ?? [];
+        $xenditSession = $xenditBySale[$sid] ?? null;
         $subtotalCents = 0;
         foreach ($items as $it) {
             $subtotalCents += $it['qty'] * to_cents($it['unit_price']);
@@ -83,7 +88,7 @@ function list_sales(int $limit = 300): array {
         $discountCents = to_cents($sr['discount']);
         $totalCents = max(0, $subtotalCents - $discountCents);
         $primaryMethod = $payments[0]['payment_method'] ?? 'cash';
-        $referenceNo = $payments[0]['reference_no'] ?? null;
+        $referenceNo = $payments[0]['reference_no'] ?? ($xenditSession ? $xenditSession['reference_id'] : null);
 
         $out[] = [
             'sale_id' => $sid,
@@ -99,6 +104,7 @@ function list_sales(int $limit = 300): array {
             'reference_no' => $referenceNo,
             'items' => $items,
             'payments' => $payments,
+            'xendit_session' => $xenditSession,
         ];
     }
     return $out;
@@ -342,6 +348,26 @@ function handle_sale_status(): never {
 
         $upd = $pdo->prepare('UPDATE sale SET sale_status = ? WHERE sale_id = ?');
         $upd->execute([$nextStatus, $saleId]);
+
+        if (
+            in_array($nextStatus, ['completed', 'voided'], true) &&
+            function_exists('xendit_table_exists') &&
+            xendit_table_exists()
+        ) {
+            $closeXendit = $pdo->prepare(
+                "UPDATE xendit_payment_session
+                 SET session_status = 'CANCELED',
+                     failure_reason = COALESCE(failure_reason, ?)
+                 WHERE sale_id = ? AND session_status = 'ACTIVE'"
+            );
+            $closeXendit->execute([
+                $nextStatus === 'completed'
+                    ? 'Settled manually at counter'
+                    : 'Sale was voided',
+                $saleId,
+            ]);
+        }
+
         record_audit($user, 'sale_status', 'sale', $saleId, "Changed $receiptNo from $prevStatus to $nextStatus", $pdo);
     });
 

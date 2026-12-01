@@ -4,11 +4,14 @@ import {
   Ban,
   CheckCircle2,
   Download,
+  ExternalLink,
   Loader2,
   MoreHorizontal,
   Plus,
   ReceiptText,
+  RefreshCw,
   Search,
+  Sparkles,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -54,12 +57,15 @@ import { downloadCsv } from '@/lib/csv'
 import {
   PAYMENT_METHOD_LABELS,
   SALE_STATUS_LABELS,
+  XENDIT_STATUS_LABELS,
   type DbPaymentMethod,
   type DbSale,
   type DbSaleStatus,
+  type DbXenditSession,
 } from '@/lib/fixtures'
 import { formatDate, formatPeso, formatTime } from '@/lib/format'
 import { useSweetSync } from '@/lib/store'
+import { cn } from '@/lib/utils'
 
 export const Route = createFileRoute('/_app/sales')({
   head: () => ({ meta: [{ title: 'Sales History · SweetSync' }] }),
@@ -78,7 +84,15 @@ const PERIODS: { value: PeriodFilter; label: string }[] = [
 const PAGE_SIZE = 12
 
 function SalesHistoryPage() {
-  const { sales, user, settings, updateSaleStatus } = useSweetSync()
+  const {
+    sales,
+    user,
+    settings,
+    xenditEnabled,
+    updateSaleStatus,
+    startXenditCheckout,
+    verifyXenditCheckout,
+  } = useSweetSync()
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<'all' | DbSaleStatus>('all')
   const [method, setMethod] = useState<'all' | DbPaymentMethod>('all')
@@ -87,6 +101,7 @@ function SalesHistoryPage() {
   const [receipt, setReceipt] = useState<DbSale | null>(null)
   const [voidTarget, setVoidTarget] = useState<DbSale | null>(null)
   const [voidBusy, setVoidBusy] = useState(false)
+  const [xenditBusyId, setXenditBusyId] = useState<number | null>(null)
   const isOwner = user?.role === 'owner'
 
   const filtered = useMemo(() => {
@@ -105,6 +120,9 @@ function SalesHistoryPage() {
         sale.receipt_no.toLowerCase().includes(q) ||
         sale.employee_name.toLowerCase().includes(q) ||
         (sale.reference_no ?? '').toLowerCase().includes(q) ||
+        (sale.xendit_session?.reference_id ?? '').toLowerCase().includes(q) ||
+        (sale.xendit_session?.payment_session_id ?? '').toLowerCase().includes(q) ||
+        (sale.xendit_session?.payment_channel ?? '').toLowerCase().includes(q) ||
         sale.items.some(
           (item) =>
             item.product_name.toLowerCase().includes(q) ||
@@ -163,6 +181,57 @@ function SalesHistoryPage() {
       setVoidTarget(null)
     } finally {
       setVoidBusy(false)
+    }
+  }
+
+  const handleVerifyXendit = async (sale: DbSale) => {
+    if (!sale.xendit_session || xenditBusyId !== null) return
+    setXenditBusyId(sale.sale_id)
+    try {
+      const res = await verifyXenditCheckout({
+        sale_id: sale.sale_id,
+        reference_id: sale.xendit_session.reference_id,
+      })
+      if (res.session.session_status === 'COMPLETED' && res.sale) {
+        toast.success(`Xendit payment confirmed · ${res.sale.receipt_no}`, {
+          description: 'Sale completed and inventory deducted.',
+        })
+        setReceipt(res.sale)
+      } else if (res.session.session_status === 'ACTIVE') {
+        toast.info(`${sale.receipt_no} is still pending payment on Xendit.`)
+      } else {
+        toast.warning(
+          `${sale.receipt_no} · Xendit status: ${XENDIT_STATUS_LABELS[res.session.session_status]}`,
+        )
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Unable to verify Xendit payment status.',
+      )
+    } finally {
+      setXenditBusyId(null)
+    }
+  }
+
+  const handleRetryXendit = async (sale: DbSale) => {
+    if (xenditBusyId !== null) return
+    setXenditBusyId(sale.sale_id)
+    try {
+      const res = await startXenditCheckout({
+        retry_sale_id: sale.sale_id,
+        allow_override: isOwner,
+      })
+      toast.success(`Opening Xendit checkout for ${sale.receipt_no}…`)
+      window.location.assign(res.payment_link_url)
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Unable to start Xendit retry checkout.',
+      )
+      setXenditBusyId(null)
     }
   }
 
@@ -408,7 +477,12 @@ function SalesHistoryPage() {
                     ) : null}
                   </TableCell>
                   <TableCell>
-                    <StatusBadge status={sale.sale_status} />
+                    <div className="flex flex-col items-start gap-1">
+                      <StatusBadge status={sale.sale_status} />
+                      {sale.xendit_session ? (
+                        <XenditStatusPill session={sale.xendit_session} />
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell className="tabular text-right text-[15px] font-bold">
                     {formatPeso(sale.total_due)}
@@ -424,21 +498,60 @@ function SalesHistoryPage() {
                         <Button
                           variant="ghost"
                           size="icon-sm"
+                          disabled={xenditBusyId === sale.sale_id}
                           aria-label={`Actions for ${sale.receipt_no}`}
                         >
-                          <MoreHorizontal />
+                          {xenditBusyId === sale.sale_id ? (
+                            <Loader2 className="animate-spin" />
+                          ) : (
+                            <MoreHorizontal />
+                          )}
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem onSelect={() => setReceipt(sale)}>
                           <ReceiptText /> View &amp; print receipt
                         </DropdownMenuItem>
+                        {sale.sale_status === 'draft' && sale.xendit_session ? (
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => void handleVerifyXendit(sale)}
+                            >
+                              <RefreshCw /> Verify Xendit payment
+                            </DropdownMenuItem>
+                            {sale.xendit_session.session_status === 'ACTIVE' &&
+                            sale.xendit_session.payment_link_url ? (
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  const url =
+                                    sale.xendit_session?.payment_link_url
+                                  if (url) window.location.assign(url)
+                                }}
+                              >
+                                <ExternalLink /> Continue Xendit checkout
+                              </DropdownMenuItem>
+                            ) : null}
+                            {xenditEnabled &&
+                            sale.xendit_session.session_status !==
+                              'COMPLETED' ? (
+                              <DropdownMenuItem
+                                onSelect={() => void handleRetryXendit(sale)}
+                              >
+                                <Sparkles /> Retry with Xendit
+                              </DropdownMenuItem>
+                            ) : null}
+                          </>
+                        ) : null}
                         {sale.sale_status === 'draft' ? (
-                          <DropdownMenuItem
-                            onSelect={() => changeStatus(sale, 'completed')}
-                          >
-                            <CheckCircle2 /> Complete &amp; deduct stock
-                          </DropdownMenuItem>
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onSelect={() => changeStatus(sale, 'completed')}
+                            >
+                              <CheckCircle2 /> Complete &amp; deduct stock
+                            </DropdownMenuItem>
+                          </>
                         ) : null}
                         {isOwner && sale.sale_status !== 'voided' ? (
                           <>
@@ -514,6 +627,33 @@ function SalesHistoryPage() {
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+function XenditStatusPill({ session }: { session: DbXenditSession }) {
+  const tone =
+    session.session_status === 'COMPLETED'
+      ? 'border-success/35 bg-success/10 text-success'
+      : session.session_status === 'ACTIVE'
+        ? 'border-gold/60 bg-accent text-gold-deep'
+        : session.session_status === 'FAILED'
+          ? 'border-destructive/35 bg-destructive/10 text-destructive'
+          : 'border-border bg-muted text-muted-foreground'
+
+  return (
+    <span
+      className={cn(
+        'inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+        tone,
+      )}
+      title={session.failure_reason ?? session.reference_id}
+    >
+      <Sparkles className="h-3 w-3 shrink-0" />
+      <span className="truncate">
+        {XENDIT_STATUS_LABELS[session.session_status]}
+        {session.payment_channel ? ` · ${session.payment_channel}` : ''}
+      </span>
+    </span>
   )
 }
 

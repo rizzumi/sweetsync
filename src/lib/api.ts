@@ -17,6 +17,7 @@ import type {
   DbSale,
   DbSaleStatus,
   DbVendor,
+  DbXenditSession,
   MovementType,
 } from './fixtures'
 
@@ -49,7 +50,47 @@ export type BootstrapPayload = {
   vendors?: DbVendor[]
   movements?: DbInventoryMovement[]
   sales?: DbSale[]
+  xendit_enabled?: boolean
+  xendit_key_configured?: boolean
+  xendit_table_ready?: boolean
 }
+
+export type XenditPreferredMethod = 'gcash' | 'bank_transfer' | 'card'
+
+export type XenditSessionCreateInput = {
+  items?: Array<{ variant_id: number; qty: number }>
+  discount?: number
+  reference_no?: string | null
+  allow_override?: boolean
+  client_request_id?: string
+  retry_sale_id?: number
+  preferred_method?: XenditPreferredMethod | null
+  customer_name?: string | null
+  customer_email?: string | null
+  customer_phone?: string | null
+}
+
+export type XenditSessionCreateResponse = {
+  reused?: boolean
+  sale_id: number
+  receipt_no?: string
+  session: DbXenditSession
+  payment_link_url: string
+  preferred_method?: XenditPreferredMethod | null
+  allowed_payment_channels?: string[] | null
+  channel_fallback?: boolean
+  channel_fallback_reason?: string | null
+  sales: DbSale[]
+  movements: DbInventoryMovement[]
+} & CatalogSnapshot
+
+export type XenditSessionVerifyResponse = {
+  sale_id: number
+  session: DbXenditSession
+  sale: DbSale | null
+  sales: DbSale[]
+  movements: DbInventoryMovement[]
+} & CatalogSnapshot
 
 export type CatalogSnapshot = {
   categories: DbCategory[]
@@ -250,4 +291,10 @@ export const api = {
         movements: DbInventoryMovement[]
       } & CatalogSnapshot
     >('sale_status', input),
+
+  // Xendit Payment Sessions (TEST MODE ONLY)
+  createXenditSession: (input: XenditSessionCreateInput) =>
+    request<XenditSessionCreateResponse>('xendit_session_create', input),
+  verifyXenditSession: (input: { sale_id?: number; reference_id?: string }) =>
+    request<XenditSessionVerifyResponse>('xendit_session_verify', input),
 }

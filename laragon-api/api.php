@@ -8,6 +8,7 @@ require_once __DIR__ . '/handlers/auth.php';
 require_once __DIR__ . '/handlers/vendors.php';
 require_once __DIR__ . '/handlers/catalog.php';
 require_once __DIR__ . '/handlers/sales.php';
+require_once __DIR__ . '/handlers/xendit.php';
 
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if (in_array($origin, ALLOWED_ORIGINS, true)) {
@@ -109,6 +110,11 @@ try {
     if ($action === 'sale_create' && $method === 'POST') handle_sale_create();
     if ($action === 'sale_status' && $method === 'POST') handle_sale_status();
 
+    // Xendit Payment Sessions (TEST MODE ONLY)
+    if ($action === 'xendit_session_create' && $method === 'POST') handle_xendit_session_create();
+    if ($action === 'xendit_session_verify' && $method === 'POST') handle_xendit_session_verify();
+    if ($action === 'xendit_webhook' && $method === 'POST') handle_xendit_webhook();
+
     // Full bootstrap snapshot for authenticated sessions
     if ($action === 'bootstrap') {
         $user = currentUser();
@@ -124,6 +130,9 @@ try {
             'vendors' => array_map('vendor_row', db()->query('SELECT ' . VENDOR_COLUMNS . ' FROM vendor ORDER BY last_name, first_name, vendor_id')->fetchAll()),
             'movements' => list_movements(),
             'sales' => list_sales(),
+            'xendit_enabled' => xendit_is_configured(),
+            'xendit_key_configured' => xendit_is_test_key(xendit_secret_key()),
+            'xendit_table_ready' => xendit_table_exists(),
         ]);
     }
 

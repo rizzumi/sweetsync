@@ -142,6 +142,18 @@ function ReceiptSheet({
             </p>
           </div>
         ) : null}
+        {sale.xendit_session?.session_status === 'COMPLETED' ? (
+          <p className="mt-1 flex justify-between gap-2 text-[11.5px] text-muted-foreground">
+            <span>Gateway</span>
+            <span className="text-right font-medium text-foreground">
+              Xendit (Test Mode
+              {sale.xendit_session.payment_channel
+                ? ` · ${sale.xendit_session.payment_channel}`
+                : ''}
+              )
+            </span>
+          </p>
+        ) : null}
         {sale.reference_no ? (
           <p className="mt-1.5 text-[11.5px] text-muted-foreground">
             Ref / Note: {sale.reference_no}

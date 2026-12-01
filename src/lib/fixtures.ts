@@ -103,6 +103,33 @@ export type DbInventoryMovement = {
 
 export type DbPaymentMethod = 'cash' | 'gcash' | 'bank_transfer' | 'card' | 'other'
 export type DbSaleStatus = 'draft' | 'completed' | 'voided'
+export type XenditSessionStatus =
+  | 'ACTIVE'
+  | 'COMPLETED'
+  | 'EXPIRED'
+  | 'FAILED'
+  | 'CANCELED'
+
+export type DbXenditSession = {
+  xendit_session_id: number
+  sale_id: number
+  reference_id: string
+  payment_session_id: string | null
+  payment_request_id: string | null
+  payment_id: string | null
+  mode: string
+  session_status: XenditSessionStatus
+  amount: number
+  currency: string
+  payment_channel: string | null
+  payment_link_url: string | null
+  expires_at: string | null
+  paid_at: string | null
+  last_webhook_event: string | null
+  failure_reason: string | null
+  created_at: string
+  updated_at: string
+}
 
 export type DbSaleItem = {
   sale_item_id: number
@@ -139,6 +166,7 @@ export type DbSale = {
   items: DbSaleItem[]
   payments: DbPayment[]
   cash_received?: number
+  xendit_session?: DbXenditSession | null
 }
 
 export const DB_CATEGORIES: DbCategory[] = [
@@ -324,6 +352,14 @@ export const SALE_STATUS_LABELS: Record<DbSaleStatus, string> = {
   completed: 'Completed',
   draft: 'Draft / Pending',
   voided: 'Voided',
+}
+
+export const XENDIT_STATUS_LABELS: Record<XenditSessionStatus, string> = {
+  ACTIVE: 'Xendit Pending',
+  COMPLETED: 'Xendit Paid',
+  EXPIRED: 'Xendit Expired',
+  FAILED: 'Xendit Failed',
+  CANCELED: 'Xendit Canceled',
 }
 
 export const MOVEMENT_TYPE_LABELS: Record<MovementType, string> = {

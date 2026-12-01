@@ -6,7 +6,14 @@ import {
   useMemo,
   useState,
 } from 'react'
-import { ApiError, api, type ApiUser } from './api'
+import {
+  ApiError,
+  api,
+  type ApiUser,
+  type XenditSessionCreateInput,
+  type XenditSessionCreateResponse,
+  type XenditSessionVerifyResponse,
+} from './api'
 import {
   DB_CATEGORIES,
   DB_PRODUCTS,
@@ -49,6 +56,9 @@ export type NewSaleInput = {
 type StoreValue = {
   ready: boolean
   backendConnected: boolean
+  xenditEnabled: boolean
+  xenditKeyConfigured: boolean
+  xenditTableReady: boolean
   user: SessionUser | null
   signIn: (username: string, password: string) => Promise<SessionUser>
   signOut: () => Promise<void>
@@ -122,6 +132,13 @@ type StoreValue = {
     sale_status: DbSaleStatus,
     payment_method?: DbPaymentMethod,
   ) => Promise<void>
+  startXenditCheckout: (
+    input: XenditSessionCreateInput,
+  ) => Promise<XenditSessionCreateResponse>
+  verifyXenditCheckout: (input: {
+    sale_id?: number
+    reference_id?: string
+  }) => Promise<XenditSessionVerifyResponse>
 }
 
 const SETTINGS_STORAGE_KEY = 'sweetsync.settings.v1'
@@ -185,6 +202,9 @@ function readStoredJson<T>(key: string, fallback: T): T {
 export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false)
   const [backendConnected, setBackendConnected] = useState(false)
+  const [xenditEnabled, setXenditEnabled] = useState(false)
+  const [xenditKeyConfigured, setXenditKeyConfigured] = useState(false)
+  const [xenditTableReady, setXenditTableReady] = useState(false)
   const [user, setUser] = useState<SessionUser | null>(null)
 
   const [categories, setCategories] = useState<DbCategory[]>(DB_CATEGORIES)
@@ -222,6 +242,15 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       if (payload.vendors) setVendors(payload.vendors)
       if (payload.movements) setMovements(payload.movements)
       if (payload.sales) setSales(payload.sales)
+      if (typeof payload.xendit_enabled === 'boolean') {
+        setXenditEnabled(payload.xendit_enabled)
+      }
+      if (typeof payload.xendit_key_configured === 'boolean') {
+        setXenditKeyConfigured(payload.xendit_key_configured)
+      }
+      if (typeof payload.xendit_table_ready === 'boolean') {
+        setXenditTableReady(payload.xendit_table_ready)
+      }
     },
     [],
   )
@@ -553,10 +582,39 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
     [],
   )
 
+  const startXenditCheckout = useCallback(
+    async (input: XenditSessionCreateInput) => {
+      const res = await api.createXenditSession(input)
+      setCategories(res.categories)
+      setProducts(res.products)
+      setVariants(res.variants)
+      setMovements(res.movements)
+      setSales(res.sales)
+      return res
+    },
+    [],
+  )
+
+  const verifyXenditCheckout = useCallback(
+    async (input: { sale_id?: number; reference_id?: string }) => {
+      const res = await api.verifyXenditSession(input)
+      setCategories(res.categories)
+      setProducts(res.products)
+      setVariants(res.variants)
+      setMovements(res.movements)
+      setSales(res.sales)
+      return res
+    },
+    [],
+  )
+
   const value = useMemo<StoreValue>(
     () => ({
       ready,
       backendConnected,
+      xenditEnabled,
+      xenditKeyConfigured,
+      xenditTableReady,
       user,
       signIn,
       signOut,
@@ -588,10 +646,15 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       createMovement,
       recordSale,
       updateSaleStatus,
+      startXenditCheckout,
+      verifyXenditCheckout,
     }),
     [
       ready,
       backendConnected,
+      xenditEnabled,
+      xenditKeyConfigured,
+      xenditTableReady,
       user,
       signIn,
       signOut,
@@ -623,6 +686,8 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       createMovement,
       recordSale,
       updateSaleStatus,
+      startXenditCheckout,
+      verifyXenditCheckout,
     ],
   )
 

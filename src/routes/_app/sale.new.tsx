@@ -76,28 +76,21 @@ const PAYMENT_OPTIONS: {
 
 const XENDIT_METHOD_INFO: Record<
   XenditPreferredMethod,
-  { title: string; buttonLabel: string; description: string }
+  { title: string; buttonLabel: string }
 > = {
   gcash: {
     title: 'Xendit Hosted Checkout · GCash',
     buttonLabel: 'Pay with GCash via Xendit (Test Mode)',
-    description:
-      'Opens Xendit Hosted Checkout with GCash selected (if enabled on your Test Mode account; otherwise shows available Xendit channels). Sale stays Pending and inventory is not deducted until Xendit confirms payment.',
   },
   bank_transfer: {
     title: 'Xendit Hosted Checkout · Bank Transfer',
     buttonLabel: 'Pay via Bank Transfer on Xendit (Test Mode)',
-    description:
-      'Opens Xendit Hosted Checkout with available PH bank transfer / QRPH options (or all enabled Test Mode channels if bank pre-filtering is unavailable). Sale stays Pending and inventory is not deducted until Xendit confirms payment.',
   },
   card: {
     title: 'Xendit Hosted Checkout · Card',
     buttonLabel: 'Pay with Card via Xendit (Test Mode)',
-    description:
-      'Opens Xendit Hosted Checkout with Credit/Debit Card selected (if enabled on your Test Mode account). Sale stays Pending and inventory is not deducted until Xendit confirms payment.',
   },
 }
-
 function isXenditMethod(
   method: DbPaymentMethod,
 ): method is XenditPreferredMethod {
@@ -899,27 +892,22 @@ function NewSalePage() {
             </div>
 
             {onlineMethod ? (
-              <div className="space-y-3 rounded-xl border border-primary/30 bg-primary-soft/40 p-3.5 text-[12.5px]">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-start gap-2">
-                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <div className="min-w-0">
-                      <p className="font-semibold text-primary-deep">
-                        {XENDIT_METHOD_INFO[onlineMethod].title}
-                      </p>
-                      <p className="mt-0.5 text-muted-foreground">
-                        {manualFallback
-                          ? 'Manual fallback active — bypasses Xendit Hosted Checkout and records a manual counter payment reference.'
-                          : XENDIT_METHOD_INFO[onlineMethod].description}
-                      </p>
-                    </div>
-                  </div>
-                  {!manualFallback ? (
-                    <span className="shrink-0 rounded-full border border-gold/60 bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gold-deep">
-                      Test Mode
-                    </span>
-                  ) : null}
-                </div>
+  <div className="space-y-3 rounded-xl border border-primary/30 bg-primary-soft/40 p-3.5 text-[12.5px]">
+    <div className="flex items-start justify-between gap-2">
+      <div className="flex min-w-0 items-start gap-2">
+        <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+        <div className="min-w-0">
+          <p className="font-semibold text-primary-deep">
+            {XENDIT_METHOD_INFO[onlineMethod].title}
+          </p>
+        </div>
+      </div>
+      {!manualFallback ? (
+        <span className="shrink-0 rounded-full border border-gold/60 bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gold-deep">
+          Test Mode
+        </span>
+      ) : null}
+    </div>
 
                 {!manualFallback && backendConnected && !xenditEnabled ? (
                   <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-[12px] text-destructive">

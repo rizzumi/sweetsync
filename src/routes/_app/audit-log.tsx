@@ -255,7 +255,7 @@ function AuditLogPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4">
         <StatTile
           label="Recorded events"
           value={String(logs.length)}
@@ -275,12 +275,13 @@ function AuditLogPage() {
           hint="Distinct employee accounts in this log"
           icon={ShieldCheck}
           tone="gold"
+          className="col-span-2 sm:col-span-1"
         />
       </div>
 
       <section className="overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-col gap-3 border-b p-5 lg:flex-row lg:items-center">
-          <div className="relative flex-1">
+        <div className="flex flex-col gap-2.5 border-b p-3.5 sm:p-5 lg:flex-row lg:items-center lg:gap-3">
+          <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
@@ -289,11 +290,11 @@ function AuditLogPage() {
                 setPage(1)
               }}
               aria-label="Search audit log"
-              placeholder="Search employee, action, record ID, or description…"
-              className="pl-10"
+              placeholder="Search employee, action, record ID…"
+              className="w-full pl-10"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:w-auto lg:items-center lg:gap-2.5">
             <Select
               value={entityFilter}
               onValueChange={(v) => {
@@ -301,7 +302,10 @@ function AuditLogPage() {
                 setPage(1)
               }}
             >
-              <SelectTrigger className="w-[180px]" aria-label="Filter by module">
+              <SelectTrigger
+                className="h-10 w-full min-w-0 lg:w-[180px]"
+                aria-label="Filter by module"
+              >
                 <SelectValue placeholder="All modules" />
               </SelectTrigger>
               <SelectContent>
@@ -322,7 +326,7 @@ function AuditLogPage() {
               }}
             >
               <SelectTrigger
-                className="w-[180px]"
+                className="h-10 w-full min-w-0 lg:w-[180px]"
                 aria-label="Filter by employee"
               >
                 <SelectValue placeholder="All employees" />

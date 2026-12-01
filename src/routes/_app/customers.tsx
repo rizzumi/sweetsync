@@ -168,7 +168,7 @@ function VendorsPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4">
         <StatTile
           label="Total registered suppliers"
           value={String(vendors.length)}
@@ -188,12 +188,13 @@ function VendorsPage() {
           hint="Unique supplier email on file"
           icon={Mail}
           tone="success"
+          className="col-span-2 sm:col-span-1"
         />
       </div>
 
-      <div className="rounded-xl border bg-card">
-        <div className="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="relative flex-1 sm:max-w-md">
+      <div className="overflow-hidden rounded-xl border bg-card">
+        <div className="flex flex-col gap-2.5 border-b p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+          <div className="relative min-w-0 flex-1 sm:max-w-md">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
@@ -201,12 +202,12 @@ function VendorsPage() {
                 setQuery(event.target.value)
                 setPage(1)
               }}
-              placeholder="Search supplier name, phone, email or address…"
+              placeholder="Search name, phone, email, or address…"
               aria-label="Search vendors"
-              className="pl-10"
+              className="w-full pl-10"
             />
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:gap-2.5">
             <Select
               value={contactFilter}
               onValueChange={(val) => {
@@ -214,7 +215,10 @@ function VendorsPage() {
                 setPage(1)
               }}
             >
-              <SelectTrigger className="h-10.5 w-48" aria-label="Filter vendors">
+              <SelectTrigger
+                className="h-10 w-full min-w-0 sm:w-48"
+                aria-label="Filter vendors"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -227,6 +231,7 @@ function VendorsPage() {
               <Button
                 variant="ghost"
                 size="sm"
+                className="shrink-0"
                 onClick={() => {
                   setQuery('')
                   setContactFilter('all')

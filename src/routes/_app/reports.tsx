@@ -287,17 +287,18 @@ function ReportsPage() {
         }
       />
 
-      <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 print:hidden lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-3.5 sm:p-4 print:hidden lg:flex-row lg:items-center lg:justify-between">
         <Tabs
           value={period}
           onValueChange={(v) => setPeriod(v as ReportPeriod)}
+          className="w-full lg:w-auto"
         >
-          <TabsList className="h-10.5 flex-wrap bg-secondary p-1">
+          <TabsList className="h-auto w-full flex-wrap justify-start gap-1 bg-secondary p-1 lg:w-fit">
             {(Object.keys(PERIOD_LABELS) as ReportPeriod[]).map((key) => (
               <TabsTrigger
                 key={key}
                 value={key}
-                className="px-3.5 text-[13.5px]"
+                className="flex-none px-2.5 py-1.5 text-[12px] sm:px-3.5 sm:text-[13.5px]"
               >
                 {PERIOD_LABELS[key]}
               </TabsTrigger>
@@ -306,28 +307,28 @@ function ReportsPage() {
         </Tabs>
 
         {period === 'custom' ? (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Calendar className="h-4.5 w-4.5 text-muted-foreground" />
+          <div className="grid w-full grid-cols-[auto_1fr_auto_1fr] items-center gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-2.5">
+            <Calendar className="h-4 w-4 shrink-0 text-muted-foreground sm:h-4.5 sm:w-4.5" />
             <Input
               type="date"
               value={customFrom}
               onChange={(e) => setCustomFrom(e.target.value)}
-              className="w-40"
+              className="w-full min-w-0 sm:w-40"
               aria-label="Start date"
             />
-            <span className="text-muted-foreground">to</span>
+            <span className="text-[13px] text-muted-foreground">to</span>
             <Input
               type="date"
               value={customTo}
               onChange={(e) => setCustomTo(e.target.value)}
-              className="w-40"
+              className="w-full min-w-0 sm:w-40"
               aria-label="End date"
             />
           </div>
         ) : null}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
         <StatTile
           label="Total net revenue"
           value={formatPesoShort(totalRevenue)}
@@ -356,8 +357,8 @@ function ReportsPage() {
         />
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-[1.45fr_1fr]">
-        <section className="rounded-xl border bg-card p-6">
+      <div className="grid gap-4 sm:gap-5 xl:grid-cols-[1.45fr_1fr]">
+        <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
           <div className="flex items-center justify-between gap-2">
             <div>
               <h2 className="text-[17px] font-semibold">
@@ -413,7 +414,7 @@ function ReportsPage() {
           )}
         </section>
 
-        <section className="rounded-xl border bg-card p-6">
+        <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
           <h2 className="text-[17px] font-semibold">
             Revenue by payment method
           </h2>
@@ -426,10 +427,10 @@ function ReportsPage() {
                 totalRevenue > 0 ? (row.total / totalRevenue) * 100 : 0
               return (
                 <li key={row.method}>
-                  <div className="flex items-baseline justify-between text-[14px]">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[13.5px] sm:text-[14px]">
                     <span className="font-semibold">
                       {row.label}{' '}
-                      <span className="text-[12.5px] font-normal text-muted-foreground">
+                      <span className="text-[12px] font-normal text-muted-foreground sm:text-[12.5px]">
                         ({row.count} receipt{row.count === 1 ? '' : 's'})
                       </span>
                     </span>
@@ -453,8 +454,8 @@ function ReportsPage() {
         </section>
       </div>
 
-      <section className="rounded-xl border bg-card">
-        <div className="border-b px-6 py-5">
+      <section className="overflow-hidden rounded-xl border bg-card">
+        <div className="border-b px-4 py-4 sm:px-6 sm:py-5">
           <h2 className="text-[17px] font-semibold">
             Best-selling products &amp; revenue contribution
           </h2>
@@ -513,8 +514,8 @@ function ReportsPage() {
         )}
       </section>
 
-      <section className="rounded-xl border bg-card">
-        <div className="border-b px-6 py-5">
+      <section className="overflow-hidden rounded-xl border bg-card">
+        <div className="border-b px-4 py-4 sm:px-6 sm:py-5">
           <h2 className="text-[17px] font-semibold">
             Inventory movement summary
           </h2>

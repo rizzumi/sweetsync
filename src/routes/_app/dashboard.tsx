@@ -368,13 +368,14 @@ function DashboardPage() {
             <Tabs
               value={period}
               onValueChange={(value) => setPeriod(value as Period)}
+              className="w-full sm:w-auto"
             >
-              <TabsList className="h-10.5 bg-secondary p-1">
+              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 bg-secondary p-1 sm:inline-flex sm:h-10.5 sm:w-auto sm:gap-0">
                 {(Object.keys(PERIOD_LABEL) as Period[]).map((key) => (
                   <TabsTrigger
                     key={key}
                     value={key}
-                    className="px-3 text-[13px]"
+                    className="px-2.5 py-1.5 text-[12.5px] sm:px-3 sm:py-1 sm:text-[13px]"
                   >
                     {PERIOD_LABEL[key]}
                   </TabsTrigger>
@@ -382,38 +383,41 @@ function DashboardPage() {
               </TabsList>
             </Tabs>
 
-            <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-              <SelectTrigger
-                className="h-10.5 w-[175px] bg-card"
-                aria-label="Filter dashboard by category"
-              >
-                <SelectValue placeholder="All categories" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All categories</SelectItem>
-                {categories.map((cat: DbCategory) => (
-                  <SelectItem
-                    key={cat.category_id}
-                    value={String(cat.category_id)}
-                  >
-                    {cat.category_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger
+                  className="h-10 min-w-0 flex-1 bg-card sm:h-10.5 sm:w-[175px] sm:flex-none"
+                  aria-label="Filter dashboard by category"
+                >
+                  <SelectValue placeholder="All categories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All categories</SelectItem>
+                  {categories.map((cat: DbCategory) => (
+                    <SelectItem
+                      key={cat.category_id}
+                      value={String(cat.category_id)}
+                    >
+                      {cat.category_name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label="Refresh dashboard data"
-              onClick={() => void handleRefresh()}
-              disabled={refreshing}
-            >
-              <RefreshCw
-                className={cn('h-4 w-4', refreshing && 'animate-spin')}
-              />
-            </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="shrink-0"
+                aria-label="Refresh dashboard data"
+                onClick={() => void handleRefresh()}
+                disabled={refreshing}
+              >
+                <RefreshCw
+                  className={cn('h-4 w-4', refreshing && 'animate-spin')}
+                />
+              </Button>
+            </div>
 
             <Button asChild className="hidden sm:inline-flex">
               <Link to="/sale/new">
@@ -424,7 +428,7 @@ function DashboardPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
         <StatTile
           label="Total revenue"
           value={formatPesoShort(revenue)}
@@ -458,12 +462,14 @@ function DashboardPage() {
       </div>
 
       {/* Primary Charts Row: 2 Live MySQL Visualizations */}
-      <div className="grid gap-5 xl:grid-cols-[1.45fr_1fr]">
-        <section className="rounded-xl border bg-card p-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-[17px] font-semibold">Revenue trend</h2>
-              <p className="text-[13.5px] text-muted-foreground">
+      <div className="grid gap-4 sm:gap-5 xl:grid-cols-[1.45fr_1fr]">
+        <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold sm:text-[17px]">
+                Revenue trend
+              </h2>
+              <p className="text-[13px] text-muted-foreground sm:text-[13.5px]">
                 {period === 'today'
                   ? 'Completed sales today by 2-hour block'
                   : period === 'week'
@@ -476,7 +482,7 @@ function DashboardPage() {
             </div>
             <Link
               to="/sales"
-              className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-primary hover:underline"
+              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-primary hover:underline sm:text-[13.5px]"
             >
               View sales history <ArrowRight className="h-4 w-4" />
             </Link>
@@ -490,20 +496,20 @@ function DashboardPage() {
           />
         </section>
 
-        <section className="rounded-xl border bg-card p-6">
+        <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-[17px] font-semibold">
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold sm:text-[17px]">
                 {breakdownMode === 'category'
                   ? 'Revenue by category'
                   : 'Revenue by payment method'}
               </h2>
-              <p className="text-[13.5px] text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground sm:text-[13.5px]">
                 {PERIOD_LABEL[period]} · live MySQL breakdown
               </p>
             </div>
             <div
-              className="inline-flex rounded-lg bg-secondary p-0.5 text-[12.5px]"
+              className="inline-flex shrink-0 rounded-lg bg-secondary p-0.5 text-[12.5px]"
               role="group"
               aria-label="Breakdown chart mode"
             >
@@ -540,24 +546,26 @@ function DashboardPage() {
         </section>
       </div>
 
-      {/* Secondary Insights Row: Best Sellers & Low Stock */}
-      <div className="grid gap-5 xl:grid-cols-[1.45fr_1fr]">
-        <section className="rounded-xl border bg-card">
-          <div className="flex items-center justify-between px-6 pt-6">
-            <div>
-              <h2 className="text-[17px] font-semibold">Recent transactions</h2>
-              <p className="text-[13.5px] text-muted-foreground">
+      {/* Secondary Insights Row: Recent Transactions, Best Sellers & Low Stock */}
+      <div className="grid gap-4 sm:gap-5 xl:grid-cols-[1.45fr_1fr]">
+        <section className="min-w-0 overflow-hidden rounded-xl border bg-card">
+          <div className="flex items-center justify-between gap-2 px-4 pt-4 sm:px-6 sm:pt-6">
+            <div className="min-w-0">
+              <h2 className="text-[16px] font-semibold sm:text-[17px]">
+                Recent transactions
+              </h2>
+              <p className="text-[13px] text-muted-foreground sm:text-[13.5px]">
                 Latest walk-in receipts recorded at the counter
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Button asChild variant="outline" size="sm">
                 <Link to="/sales">View all</Link>
               </Button>
             </div>
           </div>
           {sales.length === 0 ? (
-            <div className="m-6 rounded-xl border border-dashed p-8 text-center">
+            <div className="m-4 rounded-xl border border-dashed p-6 text-center sm:m-6 sm:p-8">
               <p className="text-[15px] font-medium">
                 No sales transactions recorded yet.
               </p>
@@ -572,17 +580,17 @@ function DashboardPage() {
               </Button>
             </div>
           ) : (
-            <ul className="mt-4 divide-y">
+            <ul className="mt-3 divide-y sm:mt-4">
               {sales.slice(0, 7).map((sale) => (
                 <li
                   key={sale.sale_id}
-                  className="flex items-center gap-4 px-6 py-4 text-[14.5px]"
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-3 text-[14px] sm:flex-nowrap sm:gap-4 sm:px-6 sm:py-4 sm:text-[14.5px]"
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-semibold">
                       {sale.receipt_no} · Walk-in customer
                     </p>
-                    <p className="truncate text-[13px] text-muted-foreground">
+                    <p className="truncate text-[12.5px] text-muted-foreground sm:text-[13px]">
                       {isSameDay(new Date(sale.sale_date), now)
                         ? `Today, ${formatTime(sale.sale_date)}`
                         : formatDate(sale.sale_date)}{' '}
@@ -592,29 +600,33 @@ function DashboardPage() {
                       · Cashier: {sale.employee_name}
                     </p>
                   </div>
-                  <StatusBadge status={sale.sale_status} />
-                  <p className="tabular w-28 text-right text-[15px] font-bold">
-                    {formatPeso(sale.total_due)}
-                  </p>
+                  <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                    <StatusBadge status={sale.sale_status} />
+                    <p className="tabular text-right text-[14px] font-bold sm:w-24 sm:text-[15px]">
+                      {formatPeso(sale.total_due)}
+                    </p>
+                  </div>
                 </li>
               ))}
             </ul>
           )}
         </section>
 
-        <div className="space-y-5">
-          <section className="rounded-xl border bg-card p-6">
+        <div className="min-w-0 space-y-4 sm:space-y-5">
+          <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[17px] font-semibold">Best sellers</h2>
-                <p className="text-[13.5px] text-muted-foreground">
+              <div className="min-w-0">
+                <h2 className="text-[16px] font-semibold sm:text-[17px]">
+                  Best sellers
+                </h2>
+                <p className="truncate text-[13px] text-muted-foreground sm:text-[13.5px]">
                   Top SKUs · {PERIOD_LABEL[period].toLowerCase()} ·{' '}
                   {selectedCategoryName}
                 </p>
               </div>
               <Link
                 to="/reports"
-                className="text-[13px] font-semibold text-primary hover:underline"
+                className="shrink-0 text-[13px] font-semibold text-primary hover:underline"
               >
                 Full reports
               </Link>
@@ -672,11 +684,11 @@ function DashboardPage() {
             )}
           </section>
 
-          <section className="rounded-xl border bg-card p-6">
+          <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-5 w-5 text-warning" />
-                <h2 className="text-[17px] font-semibold">
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
+                <h2 className="truncate text-[16px] font-semibold sm:text-[17px]">
                   Low &amp; out-of-stock
                 </h2>
               </div>

@@ -228,27 +228,28 @@ function SalesHistoryPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4">
         <Summary
           label="Completed sales"
           value={formatPeso(completedTotal)}
           hint={`${completedSales.length} completed receipt${completedSales.length === 1 ? '' : 's'}`}
         />
         <Summary
-          label="Draft / Pending transactions"
+          label="Draft / Pending"
           value={formatPeso(draftTotal)}
-          hint="Awaiting completion & stock deduction"
+          hint="Awaiting completion"
         />
         <Summary
           label="Matching receipts"
           value={String(filtered.length)}
           hint="In current filter range"
+          className="col-span-2 sm:col-span-1"
         />
       </div>
 
-      <div className="rounded-xl border bg-card">
-        <div className="flex flex-col gap-3 border-b p-4 md:flex-row md:items-center">
-          <div className="relative flex-1">
+      <div className="overflow-hidden rounded-xl border bg-card">
+        <div className="flex flex-col gap-2.5 border-b p-3.5 sm:p-4 lg:flex-row lg:items-center">
+          <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
@@ -256,12 +257,12 @@ function SalesHistoryPage() {
                 setQuery(event.target.value)
                 setPage(1)
               }}
-              placeholder="Search receipt no. (AY-1001), product variant, SKU, cashier, or reference…"
+              placeholder="Search receipt, item, SKU, or cashier…"
               aria-label="Search transactions"
-              className="pl-10"
+              className="w-full pl-10"
             />
           </div>
-          <div className="grid grid-cols-3 gap-2.5 md:flex">
+          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3 lg:flex lg:w-auto lg:items-center">
             <Select
               value={period}
               onValueChange={(value) => {
@@ -269,7 +270,10 @@ function SalesHistoryPage() {
                 setPage(1)
               }}
             >
-              <SelectTrigger className="h-10.5 md:w-40" aria-label="Period">
+              <SelectTrigger
+                className="h-10 w-full min-w-0 lg:w-40"
+                aria-label="Period"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -287,7 +291,10 @@ function SalesHistoryPage() {
                 setPage(1)
               }}
             >
-              <SelectTrigger className="h-10.5 md:w-44" aria-label="Sale status">
+              <SelectTrigger
+                className="h-10 w-full min-w-0 lg:w-44"
+                aria-label="Sale status"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -305,7 +312,7 @@ function SalesHistoryPage() {
               }}
             >
               <SelectTrigger
-                className="h-10.5 md:w-44"
+                className="h-10 w-full min-w-0 lg:w-44"
                 aria-label="Payment method"
               >
                 <SelectValue />
@@ -323,7 +330,12 @@ function SalesHistoryPage() {
             </Select>
           </div>
           {hasFilters ? (
-            <Button variant="ghost" size="sm" onClick={resetFilters}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={resetFilters}
+              className="self-start lg:self-auto"
+            >
               Clear filters
             </Button>
           ) : null}
@@ -509,18 +521,26 @@ function Summary({
   label,
   value,
   hint,
+  className,
 }: {
   label: string
   value: string
   hint: string
+  className?: string
 }) {
   return (
-    <div className="rounded-xl border bg-card p-5">
-      <p className="text-[13.5px] font-medium text-muted-foreground">{label}</p>
-      <p className="tabular mt-2 text-[24px] font-bold sm:text-[26px]">
+    <div
+      className={`min-w-0 rounded-xl border bg-card p-3.5 sm:p-5 ${className ?? ''}`}
+    >
+      <p className="truncate text-[12px] font-medium text-muted-foreground sm:text-[13.5px]">
+        {label}
+      </p>
+      <p className="tabular mt-1.5 truncate text-[19px] font-bold sm:mt-2 sm:text-[24px] lg:text-[26px]">
         {value}
       </p>
-      <p className="mt-1 text-[13px] text-muted-foreground">{hint}</p>
+      <p className="mt-1 line-clamp-1 text-[11.5px] text-muted-foreground sm:text-[13px]">
+        {hint}
+      </p>
     </div>
   )
 }

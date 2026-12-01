@@ -133,7 +133,7 @@ function AppLayout() {
         <main
           id="main-content"
           tabIndex={-1}
-          className="flex-1 px-5 pb-32 pt-6 focus:outline-none sm:px-7 lg:px-9 lg:pb-12 print:p-0"
+          className="min-w-0 flex-1 px-3.5 pb-[calc(6.75rem+env(safe-area-inset-bottom))] pt-4 focus:outline-none sm:px-6 sm:pt-6 lg:px-9 lg:pb-12 print:p-0"
         >
           {ownerOnlyBlocked ? (
             <OwnerOnly />
@@ -150,7 +150,7 @@ function AppLayout() {
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
         <SheetContent
           side="left"
-          className="w-[296px] border-sidebar-border bg-gradient-burgundy p-0 text-sidebar-foreground"
+          className="w-[min(296px,86vw)] border-sidebar-border bg-gradient-burgundy p-0 text-sidebar-foreground"
         >
           <SheetHeader className="px-6 pt-7">
             <SheetTitle className="sr-only">SweetSync navigation</SheetTitle>
@@ -300,17 +300,17 @@ function TopBar({
   const alertCount = lowStock.length + (pending.length ? 1 : 0)
 
   return (
-    <header className="sticky top-0 z-30 flex h-18 items-center gap-3.5 border-b bg-background/90 px-5 backdrop-blur sm:px-7 lg:px-9 print:hidden">
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-2.5 border-b bg-background/90 px-3.5 backdrop-blur sm:h-18 sm:gap-3.5 sm:px-7 lg:px-9 print:hidden">
       <button
         type="button"
         onClick={onOpenMenu}
         aria-label="Open navigation"
-        className="flex h-10 w-10 items-center justify-center rounded-lg text-foreground hover:bg-accent lg:hidden"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-foreground hover:bg-accent lg:hidden"
       >
         <Menu className="h-5.5 w-5.5" />
       </button>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-[17px] font-semibold leading-tight">
+        <p className="truncate text-[16px] font-semibold leading-tight sm:text-[17px]">
           {current?.label ?? 'SweetSync'}
         </p>
         <p className="hidden truncate text-[13px] text-muted-foreground sm:block">
@@ -323,7 +323,7 @@ function TopBar({
           <button
             type="button"
             aria-label={`Notifications (${alertCount})`}
-            className="relative flex h-10.5 w-10.5 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:text-foreground"
+            className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:text-foreground sm:h-10.5 sm:w-10.5"
           >
             <Bell className="h-5 w-5" />
             {alertCount ? (
@@ -333,7 +333,10 @@ function TopBar({
             ) : null}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-88 p-0">
+        <PopoverContent
+          align="end"
+          className="w-[min(22rem,calc(100vw-1.5rem))] p-0"
+        >
           <div className="border-b px-4 py-3.5">
             <p className="text-[14.5px] font-semibold">Notifications</p>
           </div>
@@ -431,38 +434,38 @@ function TopBar({
 
 function MobileNav({ onOpenMenu }: { onOpenMenu: () => void }) {
   const itemClass =
-    'flex w-[72px] flex-col items-center gap-1 px-1 py-2.5 text-[11.5px] font-medium text-muted-foreground data-[status=active]:text-primary'
+    'flex min-w-0 flex-1 flex-col items-center gap-1 px-0.5 py-2 text-[11px] font-medium text-muted-foreground data-[status=active]:text-primary'
   return (
     <nav
       aria-label="Quick"
       className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden print:hidden"
     >
-      <div className="mx-auto flex max-w-md items-end justify-around px-2">
+      <div className="mx-auto flex max-w-md items-end justify-around px-1 sm:px-2">
         <Link to="/dashboard" className={itemClass}>
-          <LayoutDashboard className="h-5 w-5" />
-          Home
+          <LayoutDashboard className="h-5 w-5 shrink-0" />
+          <span className="truncate">Home</span>
         </Link>
         <Link to="/sales" className={itemClass}>
-          <History className="h-5 w-5" />
-          Sales
+          <History className="h-5 w-5 shrink-0" />
+          <span className="truncate">Sales</span>
         </Link>
         <Link
           to="/sale/new"
           aria-label="Record a new sale"
-          className="-mt-5 flex flex-col items-center gap-1 text-[11.5px] font-semibold text-primary"
+          className="-mt-4 flex min-w-0 flex-1 flex-col items-center gap-1 pb-2 text-[11px] font-semibold text-primary"
         >
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background">
-            <Plus className="h-6 w-6" />
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg ring-4 ring-background sm:h-14 sm:w-14">
+            <Plus className="h-5.5 w-5.5 sm:h-6 sm:w-6" />
           </span>
-          New Sale
+          <span className="truncate">New Sale</span>
         </Link>
         <Link to="/customers" className={itemClass}>
-          <Truck className="h-5 w-5" />
-          Vendors
+          <Truck className="h-5 w-5 shrink-0" />
+          <span className="truncate">Vendors</span>
         </Link>
         <button type="button" onClick={onOpenMenu} className={itemClass}>
-          <Menu className="h-5 w-5" />
-          More
+          <Menu className="h-5 w-5 shrink-0" />
+          <span className="truncate">More</span>
         </button>
       </div>
     </nav>

@@ -273,7 +273,7 @@ function InventoryPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4">
         <StatTile
           label="Total stock on hand"
           value={`${totalUnits} units`}
@@ -304,20 +304,27 @@ function InventoryPage() {
       </div>
 
       <Tabs defaultValue="levels" className="space-y-4">
-        <TabsList className="h-11 bg-secondary p-1">
-          <TabsTrigger value="levels" className="px-4 text-[14px]">
-            <Boxes className="h-4 w-4" /> Variant Stock Levels ({variants.length}
-            )
+        <TabsList className="grid h-auto w-full grid-cols-2 bg-secondary p-1 sm:inline-flex sm:h-11 sm:w-auto">
+          <TabsTrigger
+            value="levels"
+            className="px-2 py-2 text-[12px] sm:px-4 sm:text-[14px]"
+          >
+            <Boxes className="h-4 w-4 shrink-0" />
+            <span className="truncate">Stock Levels ({variants.length})</span>
           </TabsTrigger>
-          <TabsTrigger value="movements" className="px-4 text-[14px]">
-            <History className="h-4 w-4" /> Movement History ({movements.length})
+          <TabsTrigger
+            value="movements"
+            className="px-2 py-2 text-[12px] sm:px-4 sm:text-[14px]"
+          >
+            <History className="h-4 w-4 shrink-0" />
+            <span className="truncate">Movements ({movements.length})</span>
           </TabsTrigger>
         </TabsList>
 
         <TabsContent value="levels">
-          <div className="rounded-xl border bg-card">
-            <div className="flex flex-col gap-3 border-b p-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="relative flex-1 lg:max-w-md">
+          <div className="overflow-hidden rounded-xl border bg-card">
+            <div className="flex flex-col gap-2.5 border-b p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="relative min-w-0 flex-1 lg:max-w-md">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={stockQuery}
@@ -325,12 +332,12 @@ function InventoryPage() {
                     setStockQuery(e.target.value)
                     setStockPage(1)
                   }}
-                  placeholder="Search variant SKU, product name, or pack size…"
+                  placeholder="Search SKU, product, or pack size…"
                   aria-label="Search inventory variants"
-                  className="pl-10"
+                  className="w-full pl-10"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:flex lg:w-auto lg:items-center">
                 <Select
                   value={categoryId}
                   onValueChange={(v) => {
@@ -338,7 +345,10 @@ function InventoryPage() {
                     setStockPage(1)
                   }}
                 >
-                  <SelectTrigger className="h-10.5 w-44" aria-label="Category">
+                  <SelectTrigger
+                    className="h-10 w-full min-w-0 lg:w-44"
+                    aria-label="Category"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -362,7 +372,7 @@ function InventoryPage() {
                   }}
                 >
                   <SelectTrigger
-                    className="h-10.5 w-48"
+                    className="h-10 w-full min-w-0 lg:w-48"
                     aria-label="Stock status"
                   >
                     <SelectValue />
@@ -508,8 +518,8 @@ function InventoryPage() {
         </TabsContent>
 
         <TabsContent value="movements">
-          <div className="rounded-xl border bg-card">
-            <div className="flex flex-wrap items-center gap-3 border-b p-4">
+          <div className="overflow-hidden rounded-xl border bg-card">
+            <div className="grid grid-cols-1 gap-2.5 border-b p-3.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3 sm:p-4">
               <Select
                 value={moveProductFilter}
                 onValueChange={(v) => {
@@ -517,7 +527,10 @@ function InventoryPage() {
                   setMovePage(1)
                 }}
               >
-                <SelectTrigger className="h-10.5 w-56" aria-label="Product">
+                <SelectTrigger
+                  className="h-10 w-full min-w-0 sm:w-56"
+                  aria-label="Product"
+                >
                   <SelectValue placeholder="All products" />
                 </SelectTrigger>
                 <SelectContent>
@@ -541,7 +554,7 @@ function InventoryPage() {
                 }}
               >
                 <SelectTrigger
-                  className="h-10.5 w-52"
+                  className="h-10 w-full min-w-0 sm:w-52"
                   aria-label="Movement type"
                 >
                   <SelectValue placeholder="All movement types" />
@@ -558,7 +571,7 @@ function InventoryPage() {
                 </SelectContent>
               </Select>
 
-              <div className="flex items-center gap-2">
+              <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2 sm:flex sm:w-auto">
                 <Input
                   type="date"
                   value={moveDateFrom}
@@ -567,9 +580,9 @@ function InventoryPage() {
                     setMovePage(1)
                   }}
                   aria-label="From date"
-                  className="w-40"
+                  className="w-full min-w-0 sm:w-40"
                 />
-                <span className="text-muted-foreground">to</span>
+                <span className="text-[13px] text-muted-foreground">to</span>
                 <Input
                   type="date"
                   value={moveDateTo}
@@ -578,7 +591,7 @@ function InventoryPage() {
                     setMovePage(1)
                   }}
                   aria-label="To date"
-                  className="w-40"
+                  className="w-full min-w-0 sm:w-40"
                 />
               </div>
 
@@ -589,6 +602,7 @@ function InventoryPage() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  className="justify-self-start"
                   onClick={() => {
                     setMoveProductFilter('all')
                     setMoveTypeFilter('all')

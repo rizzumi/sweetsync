@@ -128,8 +128,8 @@ function SignInPage() {
         </p>
       </section>
 
-      <section className="flex items-center justify-center px-6 py-12 md:px-12">
-        <div className="w-full max-w-[460px] animate-fade-in-up rounded-2xl border bg-card p-7 shadow-sm sm:p-9">
+      <section className="flex items-center justify-center px-4 py-8 sm:px-6 sm:py-12 md:px-12">
+        <div className="w-full max-w-[460px] animate-fade-in-up rounded-2xl border bg-card p-5 shadow-sm sm:p-9">
           <BrandLockup
             className="lg:hidden"
             subtitle={settings.name}

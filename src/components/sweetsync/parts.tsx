@@ -20,24 +20,26 @@ export function PageHeader({
   eyebrow?: string
 }) {
   return (
-    <div className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
         {eyebrow ? (
-          <p className="text-[12px] font-semibold uppercase tracking-[0.16em] text-gold-deep">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.15em] text-gold-deep sm:text-[12px]">
             {eyebrow}
           </p>
         ) : null}
-        <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-tight sm:text-[32px]">
+        <h1 className="mt-1 text-[23px] font-bold leading-tight tracking-tight sm:text-[28px] lg:text-[32px]">
           {title}
         </h1>
         {description ? (
-          <p className="mt-1.5 text-[15px] text-muted-foreground">
+          <p className="mt-1 text-[13.5px] leading-snug text-muted-foreground sm:mt-1.5 sm:text-[15px]">
             {description}
           </p>
         ) : null}
       </div>
       {actions ? (
-        <div className="flex flex-wrap items-center gap-2.5">{actions}</div>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          {actions}
+        </div>
       ) : null}
     </div>
   )
@@ -49,36 +51,45 @@ export function StatTile({
   hint,
   icon: Icon,
   tone = 'default',
+  className,
 }: {
   label: string
   value: string
   hint?: React.ReactNode
   icon: LucideIcon
   tone?: 'default' | 'gold' | 'warning' | 'success'
+  className?: string
 }) {
   return (
-    <div className="rounded-xl border bg-card p-5 shadow-[0_1px_0_hsl(31_42%_88%)]">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-[13.5px] font-medium text-muted-foreground">
+    <div
+      className={cn(
+        'min-w-0 rounded-xl border bg-card p-3.5 shadow-[0_1px_0_hsl(31_42%_88%)] sm:p-5',
+        className,
+      )}
+    >
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
+        <p className="min-w-0 text-[12px] font-medium leading-snug text-muted-foreground sm:text-[13.5px]">
           {label}
         </p>
         <span
           className={cn(
-            'flex h-10 w-10 items-center justify-center rounded-xl',
+            'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg sm:h-10 sm:w-10 sm:rounded-xl',
             tone === 'default' && 'bg-primary-soft text-primary',
             tone === 'gold' && 'bg-accent text-gold-deep',
             tone === 'warning' && 'bg-warning-soft text-warning',
             tone === 'success' && 'bg-success-soft text-success',
           )}
         >
-          <Icon className="h-5 w-5" />
+          <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
         </span>
       </div>
-      <p className="tabular mt-2.5 text-[28px] font-bold leading-none tracking-tight sm:text-[30px]">
+      <p className="tabular mt-2 truncate text-[21px] font-bold leading-none tracking-tight sm:mt-2.5 sm:text-[28px] lg:text-[30px]">
         {value}
       </p>
       {hint ? (
-        <p className="mt-2 text-[13px] text-muted-foreground">{hint}</p>
+        <p className="mt-1.5 line-clamp-2 text-[11.5px] leading-snug text-muted-foreground sm:mt-2 sm:text-[13px]">
+          {hint}
+        </p>
       ) : null}
     </div>
   )
@@ -164,20 +175,20 @@ export function StockPill({
 }) {
   if (stockQty <= 0) {
     return (
-      <span className="inline-flex items-center rounded-full bg-destructive/12 px-2.5 py-0.5 text-[12px] font-semibold text-destructive">
-        {movementCount === 0 ? '0 in stock (No movements)' : 'Out of stock'}
+      <span className="inline-flex max-w-full items-center truncate rounded-full bg-destructive/12 px-2.5 py-0.5 text-[11.5px] font-semibold text-destructive sm:text-[12px]">
+        {movementCount === 0 ? '0 in stock (No moves)' : 'Out of stock'}
       </span>
     )
   }
   if (stockQty <= threshold) {
     return (
-      <span className="inline-flex items-center rounded-full bg-warning-soft px-2.5 py-0.5 text-[12px] font-semibold text-warning">
+      <span className="inline-flex max-w-full items-center truncate rounded-full bg-warning-soft px-2.5 py-0.5 text-[11.5px] font-semibold text-warning sm:text-[12px]">
         Low · {stockQty} left
       </span>
     )
   }
   return (
-    <span className="inline-flex items-center rounded-full bg-success-soft px-2.5 py-0.5 text-[12px] font-semibold text-success">
+    <span className="inline-flex max-w-full items-center truncate rounded-full bg-success-soft px-2.5 py-0.5 text-[11.5px] font-semibold text-success sm:text-[12px]">
       {stockQty} in stock
     </span>
   )
@@ -206,7 +217,7 @@ export function PaginationBar({
   return (
     <nav
       aria-label={`${itemLabel} pagination`}
-      className="flex flex-col gap-2.5 border-t bg-muted/20 px-5 py-3.5 text-[13px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between print:hidden"
+      className="flex flex-col gap-2.5 border-t bg-muted/20 px-3.5 py-3 text-[12.5px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5 sm:text-[13px] print:hidden"
     >
       <span className="tabular">
         Showing <strong className="font-semibold text-foreground">{start}</strong>

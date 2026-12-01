@@ -198,7 +198,7 @@ function ProductsPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-4">
         <StatTile
           label="Catalog products"
           value={String(products.length)}
@@ -218,11 +218,12 @@ function ProductsPage() {
           hint="Hidden from counter ordering"
           icon={Layers}
           tone="gold"
+          className="col-span-2 sm:col-span-1"
         />
       </div>
 
-      <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative flex-1 lg:max-w-md">
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative min-w-0 flex-1 lg:max-w-md">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
@@ -230,12 +231,12 @@ function ProductsPage() {
               setQuery(event.target.value)
               setPage(1)
             }}
-            placeholder="Search product name, code (P001), SKU (SS-001-01), or variant…"
+            placeholder="Search product, code, SKU, or variant…"
             aria-label="Search products"
-            className="pl-10"
+            className="w-full pl-10"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => {
@@ -243,7 +244,7 @@ function ProductsPage() {
               setPage(1)
             }}
             className={cn(
-              'rounded-full border px-3.5 py-2 text-[13.5px] font-medium transition-colors',
+              'rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors sm:px-3.5 sm:py-2 sm:text-[13.5px]',
               categoryId === 'all'
                 ? 'border-primary bg-primary text-primary-foreground'
                 : 'bg-background text-muted-foreground hover:text-foreground',
@@ -264,7 +265,7 @@ function ProductsPage() {
                   setPage(1)
                 }}
                 className={cn(
-                  'rounded-full border px-3.5 py-2 text-[13.5px] font-medium transition-colors',
+                  'rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors sm:px-3.5 sm:py-2 sm:text-[13.5px]',
                   categoryId === cat.category_id
                     ? 'border-primary bg-primary text-primary-foreground'
                     : 'bg-background text-muted-foreground hover:text-foreground',
@@ -281,7 +282,10 @@ function ProductsPage() {
               setPage(1)
             }}
           >
-            <SelectTrigger className="h-10.5 w-44" aria-label="Variant status">
+            <SelectTrigger
+              className="h-10 w-full min-w-0 sm:w-44"
+              aria-label="Variant status"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -304,7 +308,7 @@ function ProductsPage() {
         </div>
       ) : (
         <div className="space-y-4">
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-3.5 sm:gap-4 md:grid-cols-2">
           {visibleProducts.map((product) => {
             const pVariants = variantsByProduct.get(product.product_id) ?? []
             const photoUrl =
@@ -312,36 +316,36 @@ function ProductsPage() {
             return (
               <article
                 key={product.product_id}
-                className="flex flex-col rounded-xl border bg-card p-5 shadow-xs"
+                className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card p-4 shadow-xs sm:p-5"
               >
-                <div className="flex items-start gap-4">
+                <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap sm:gap-4">
                   <ProductSwatch
                     name={product.product_name}
                     categoryId={product.category_id}
                     productId={product.product_id}
                     photoUrl={photoUrl}
-                    className="h-16 w-16 text-[18px]"
+                    className="h-13 w-13 text-[16px] sm:h-16 sm:w-16 sm:text-[18px]"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-md bg-secondary px-2 py-0.5 font-mono text-[12px] font-semibold text-secondary-foreground">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      <span className="rounded-md bg-secondary px-2 py-0.5 font-mono text-[11.5px] font-semibold text-secondary-foreground sm:text-[12px]">
                         {product.product_code}
                       </span>
-                      <span className="text-[12px] font-semibold uppercase tracking-[0.12em] text-gold-deep">
+                      <span className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-gold-deep sm:text-[12px]">
                         {product.category_name}
                       </span>
                     </div>
-                    <h2 className="mt-1 truncate text-[18px] font-bold">
+                    <h2 className="mt-1 truncate text-[16.5px] font-bold sm:text-[18px]">
                       {product.product_name}
                     </h2>
                     {product.description ? (
-                      <p className="mt-0.5 text-[13.5px] text-muted-foreground">
+                      <p className="mt-0.5 text-[13px] text-muted-foreground sm:text-[13.5px]">
                         {product.description}
                       </p>
                     ) : null}
                   </div>
                   {isOwner ? (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex w-full shrink-0 items-center justify-end gap-1.5 sm:w-auto">
                       <Button
                         variant="outline"
                         size="sm"

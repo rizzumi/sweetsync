@@ -149,8 +149,8 @@ function UsersPage() {
         title="Users & Roles"
         description="Create and manage employee accounts for the owner and staff in the MySQL employee table."
       />
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.85fr)]">
-        <section className="space-y-3.5">
+      <div className="grid gap-5 sm:gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.85fr)]">
+        <section className="min-w-0 space-y-3 sm:space-y-3.5">
           <div className="flex items-center justify-between">
             <h2 className="text-[17px] font-semibold">Employee accounts</h2>
             <span className="text-[13.5px] text-muted-foreground">
@@ -165,52 +165,54 @@ function UsersPage() {
             users.map((account) => (
               <article
                 key={account.employee_id}
-                className="flex items-center gap-4 rounded-xl border bg-card p-5"
+                className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4 sm:flex-nowrap sm:gap-4 sm:p-5"
               >
-                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-primary text-[15px] font-bold text-primary-foreground">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-[14px] font-bold text-primary-foreground sm:h-12 sm:w-12 sm:text-[15px]">
                   {initials(account.name)}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[16px] font-semibold">
+                  <p className="truncate text-[15px] font-semibold sm:text-[16px]">
                     {account.name}
                   </p>
-                  <p className="truncate text-[13.5px] text-muted-foreground">
+                  <p className="truncate text-[12.5px] text-muted-foreground sm:text-[13.5px]">
                     @{account.username} · Employee ID #{account.employee_id}
                   </p>
                 </div>
-                <span className="rounded-full bg-accent px-3 py-1 text-[12.5px] font-semibold text-accent-foreground">
-                  {account.role === 'owner' ? 'Owner / Admin' : 'Staff'}
-                </span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
-                    account.is_active
-                      ? 'bg-success-soft text-success'
-                      : 'bg-muted text-muted-foreground'
-                  }`}
-                >
-                  {account.is_active ? 'Active' : 'Inactive'}
-                </span>
-                {user?.role === 'owner' &&
-                account.employee_id !== user.employeeId ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setToggleTarget(account)}
+                <div className="flex flex-wrap shrink-0 items-center gap-2">
+                  <span className="rounded-full bg-accent px-3 py-1 text-[12px] font-semibold text-accent-foreground sm:text-[12.5px]">
+                    {account.role === 'owner' ? 'Owner / Admin' : 'Staff'}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                      account.is_active
+                        ? 'bg-success-soft text-success'
+                        : 'bg-muted text-muted-foreground'
+                    }`}
                   >
-                    {account.is_active ? (
-                      <>
-                        <UserX className="h-3.5 w-3.5 text-destructive" />
-                        Deactivate
-                      </>
-                    ) : (
-                      <>
-                        <UserCheck className="h-3.5 w-3.5 text-success" />
-                        Reactivate
-                      </>
-                    )}
-                  </Button>
-                ) : null}
+                    {account.is_active ? 'Active' : 'Inactive'}
+                  </span>
+                  {user?.role === 'owner' &&
+                  account.employee_id !== user.employeeId ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setToggleTarget(account)}
+                    >
+                      {account.is_active ? (
+                        <>
+                          <UserX className="h-3.5 w-3.5 text-destructive" />
+                          Deactivate
+                        </>
+                      ) : (
+                        <>
+                          <UserCheck className="h-3.5 w-3.5 text-success" />
+                          Reactivate
+                        </>
+                      )}
+                    </Button>
+                  ) : null}
+                </div>
               </article>
             ))
           )}
@@ -221,7 +223,7 @@ function UsersPage() {
           )}
         </section>
 
-        <section className="h-fit rounded-xl border bg-card p-6">
+        <section className="h-fit min-w-0 rounded-xl border bg-card p-4 sm:p-6">
           <div className="mb-5 flex items-center gap-3">
             <div className="rounded-xl bg-accent p-2.5 text-accent-foreground">
               <UserRound className="h-5 w-5" />

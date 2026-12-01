@@ -230,25 +230,25 @@ function NewSalePage() {
         }
       />
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_420px]">
+      <div className="mt-5 grid gap-5 sm:mt-6 sm:gap-6 lg:grid-cols-[1fr_420px]">
         <section aria-label="Product Variants" className="min-w-0">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative flex-1">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search product name, variant (e.g. Box of 30, Ube), or SKU…"
+                placeholder="Search product, variant, or SKU…"
                 aria-label="Search products"
-                className="pl-10"
+                className="w-full pl-10"
               />
             </div>
-            <div className="flex gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+            <div className="flex max-w-full gap-1.5 overflow-x-auto pb-1 sm:pb-0">
               <button
                 type="button"
                 onClick={() => setCategoryId('all')}
                 className={cn(
-                  'shrink-0 rounded-full border px-3.5 py-2 text-[13.5px] font-medium transition-colors',
+                  'shrink-0 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors sm:px-3.5 sm:py-2 sm:text-[13.5px]',
                   categoryId === 'all'
                     ? 'border-primary bg-primary text-primary-foreground'
                     : 'bg-card text-muted-foreground hover:text-foreground',
@@ -262,7 +262,7 @@ function NewSalePage() {
                   type="button"
                   onClick={() => setCategoryId(cat.category_id)}
                   className={cn(
-                    'shrink-0 rounded-full border px-3.5 py-2 text-[13.5px] font-medium transition-colors',
+                    'shrink-0 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors sm:px-3.5 sm:py-2 sm:text-[13.5px]',
                     categoryId === cat.category_id
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'bg-card text-muted-foreground hover:text-foreground',
@@ -275,7 +275,7 @@ function NewSalePage() {
           </div>
 
           {visibleVariants.length === 0 ? (
-            <div className="mt-6 rounded-xl border border-dashed bg-card p-12 text-center">
+            <div className="mt-6 rounded-xl border border-dashed bg-card p-10 text-center sm:p-12">
               <p className="text-[15.5px] font-semibold">
                 No product variants match that search.
               </p>
@@ -284,7 +284,7 @@ function NewSalePage() {
               </p>
             </div>
           ) : (
-            <div className="mt-4 grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 xl:grid-cols-4">
               {visibleVariants.map((variant) => {
                 const inCart = cart[variant.variant_id] ?? 0
                 const soldOut =
@@ -297,14 +297,14 @@ function NewSalePage() {
                     disabled={soldOut}
                     onClick={() => setQuantity(variant.variant_id, inCart + 1)}
                     className={cn(
-                      'group relative flex flex-col rounded-xl border bg-card p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none',
+                      'group relative flex min-w-0 flex-col rounded-xl border bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:p-4',
                       inCart && 'border-primary ring-2 ring-primary/40',
                       soldOut &&
                         'cursor-not-allowed opacity-60 hover:translate-y-0 hover:shadow-none',
                     )}
                   >
                     {inCart ? (
-                      <span className="absolute right-2.5 top-2.5 z-10 flex h-7 min-w-7 items-center justify-center rounded-full bg-primary px-2 text-[12.5px] font-bold text-primary-foreground shadow">
+                      <span className="absolute right-2 top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-[12px] font-bold text-primary-foreground shadow sm:right-2.5 sm:top-2.5 sm:h-7 sm:min-w-7 sm:px-2 sm:text-[12.5px]">
                         {inCart}
                       </span>
                     ) : null}
@@ -317,23 +317,23 @@ function NewSalePage() {
                         productPhotos[variant.product_id] ??
                         null
                       }
-                      className="h-20 w-full rounded-lg text-[20px]"
+                      className="h-16 w-full rounded-lg text-[18px] sm:h-20 sm:text-[20px]"
                     />
-                    <p className="mt-3 line-clamp-1 text-[15px] font-bold leading-snug">
+                    <p className="mt-2.5 line-clamp-1 text-[14px] font-bold leading-snug sm:mt-3 sm:text-[15px]">
                       {variant.product_name}
                     </p>
-                    <p className="mt-0.5 line-clamp-1 text-[13px] font-medium text-muted-foreground">
+                    <p className="mt-0.5 line-clamp-1 text-[12px] font-medium text-muted-foreground sm:text-[13px]">
                       {variant.variant_name}
                     </p>
-                    <p className="mt-0.5 font-mono text-[11.5px] text-muted-foreground/80">
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/80 sm:text-[11.5px]">
                       {variant.sku}
                     </p>
-                    <div className="mt-auto flex items-end justify-between gap-2 pt-3">
-                      <p className="tabular text-[16px] font-bold text-primary-deep">
+                    <div className="mt-auto flex items-end justify-between gap-2 pt-2.5 sm:pt-3">
+                      <p className="tabular text-[15px] font-bold text-primary-deep sm:text-[16px]">
                         {formatPeso(variant.price ?? 0)}
                       </p>
                     </div>
-                    <div className="mt-2">
+                    <div className="mt-1.5 max-w-full overflow-hidden sm:mt-2">
                       <StockPill
                         stockQty={variant.stock_qty}
                         threshold={threshold}
@@ -349,14 +349,16 @@ function NewSalePage() {
 
         <aside
           aria-label="Current order"
-          className="h-fit rounded-xl border bg-card shadow-xs lg:sticky lg:top-22"
+          className="h-fit min-w-0 rounded-xl border bg-card shadow-xs lg:sticky lg:top-22"
         >
-          <div className="flex items-center justify-between border-b px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <ShoppingBag className="h-5 w-5 text-primary" />
-              <div>
-                <h2 className="text-[16px] font-bold">Walk-in Order</h2>
-                <p className="text-[12px] text-muted-foreground">
+          <div className="flex items-center justify-between border-b px-4 py-3.5 sm:px-5 sm:py-4">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <ShoppingBag className="h-5 w-5 shrink-0 text-primary" />
+              <div className="min-w-0">
+                <h2 className="text-[15.5px] font-bold sm:text-[16px]">
+                  Walk-in Order
+                </h2>
+                <p className="truncate text-[12px] text-muted-foreground">
                   Cashier: {user?.name}
                 </p>
               </div>
@@ -365,19 +367,19 @@ function NewSalePage() {
               <button
                 type="button"
                 onClick={() => setCart({})}
-                className="text-[13px] font-semibold text-muted-foreground hover:text-destructive"
+                className="shrink-0 text-[13px] font-semibold text-muted-foreground hover:text-destructive"
               >
                 Clear order
               </button>
             ) : null}
           </div>
 
-          <div className="space-y-4 p-5">
+          <div className="space-y-4 p-4 sm:p-5">
             {lines.length === 0 ? (
-              <div className="rounded-xl border border-dashed px-4 py-10 text-center">
+              <div className="rounded-xl border border-dashed px-4 py-8 text-center sm:py-10">
                 <p className="text-[14.5px] font-semibold">Order is empty</p>
                 <p className="mt-1 text-[13px] text-muted-foreground">
-                  Tap any product variant on the left to add it to this receipt.
+                  Tap any product variant above to add it to this receipt.
                 </p>
               </div>
             ) : (
@@ -385,7 +387,7 @@ function NewSalePage() {
                 {lines.map(({ variant, qty, unitPrice }) => (
                   <li
                     key={variant.variant_id}
-                    className="flex items-center gap-3 px-3.5 py-3"
+                    className="flex flex-wrap items-center gap-2.5 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-3.5 sm:py-3"
                   >
                     <ProductSwatch
                       name={variant.variant_name}
@@ -396,54 +398,56 @@ function NewSalePage() {
                         productPhotos[variant.product_id] ??
                         null
                       }
-                      className="h-10 w-10 shrink-0 rounded-lg text-[12px]"
+                      className="h-9 w-9 shrink-0 rounded-lg text-[12px] sm:h-10 sm:w-10"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[14px] font-semibold">
+                      <p className="truncate text-[13.5px] font-semibold sm:text-[14px]">
                         {variant.product_name}
                       </p>
-                      <p className="truncate text-[12.5px] text-muted-foreground">
+                      <p className="truncate text-[12px] text-muted-foreground sm:text-[12.5px]">
                         {variant.variant_name} · {formatPeso(unitPrice)}
                       </p>
                     </div>
-                    <div className="flex items-center rounded-lg border">
-                      <button
-                        type="button"
-                        aria-label={`Remove one ${variant.product_name}`}
-                        onClick={() =>
-                          setQuantity(variant.variant_id, qty - 1)
-                        }
-                        className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground"
-                      >
-                        {qty === 1 ? (
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        ) : (
-                          <Minus className="h-4 w-4" />
-                        )}
-                      </button>
-                      <span className="tabular w-8 text-center text-[14px] font-bold">
-                        {qty}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Add one ${variant.product_name}`}
-                        onClick={() =>
-                          setQuantity(variant.variant_id, qty + 1)
-                        }
-                        className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                    <div className="ml-auto flex items-center gap-2 sm:ml-0 sm:gap-3">
+                      <div className="flex items-center rounded-lg border">
+                        <button
+                          type="button"
+                          aria-label={`Remove one ${variant.product_name}`}
+                          onClick={() =>
+                            setQuantity(variant.variant_id, qty - 1)
+                          }
+                          className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground"
+                        >
+                          {qty === 1 ? (
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          ) : (
+                            <Minus className="h-4 w-4" />
+                          )}
+                        </button>
+                        <span className="tabular w-7 text-center text-[13.5px] font-bold sm:w-8 sm:text-[14px]">
+                          {qty}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Add one ${variant.product_name}`}
+                          onClick={() =>
+                            setQuantity(variant.variant_id, qty + 1)
+                          }
+                          className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <p className="tabular min-w-[68px] text-right text-[13.5px] font-bold sm:w-[82px] sm:text-[14px]">
+                        {formatPeso(unitPrice * qty)}
+                      </p>
                     </div>
-                    <p className="tabular w-[82px] text-right text-[14px] font-bold">
-                      {formatPeso(unitPrice * qty)}
-                    </p>
                   </li>
                 ))}
               </ul>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="discount" className="text-[13px] font-semibold">
                   Discount (₱)

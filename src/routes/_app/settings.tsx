@@ -257,10 +257,10 @@ function SettingsPage() {
         description="Configure business branding, receipt formatting, inventory thresholds, and your employee account."
       />
 
-      <div className="grid gap-6 xl:grid-cols-[1.35fr_1fr]">
-        <form onSubmit={saveAllSettings} className="space-y-6" noValidate>
+      <div className="grid gap-5 sm:gap-6 xl:grid-cols-[1.35fr_1fr]">
+        <form onSubmit={saveAllSettings} className="min-w-0 space-y-5 sm:space-y-6" noValidate>
           {/* Business Settings */}
-          <section className="rounded-xl border bg-card p-6">
+          <section className="rounded-xl border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3 border-b pb-4">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary">
                 <Building2 className="h-5 w-5" />
@@ -361,7 +361,7 @@ function SettingsPage() {
           </section>
 
           {/* Receipt Settings */}
-          <section className="rounded-xl border bg-card p-6">
+          <section className="rounded-xl border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3 border-b pb-4">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-gold-deep">
                 <ReceiptText className="h-5 w-5" />
@@ -424,7 +424,7 @@ function SettingsPage() {
           </section>
 
           {/* Inventory & Application Preferences */}
-          <section className="rounded-xl border bg-card p-6">
+          <section className="rounded-xl border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3 border-b pb-4">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-success-soft text-success">
                 <Boxes className="h-5 w-5" />
@@ -505,8 +505,8 @@ function SettingsPage() {
         </form>
 
         {/* Account Settings (Persisted in MySQL employee table) */}
-        <div className="space-y-6">
-          <section className="rounded-xl border bg-card p-6">
+        <div className="min-w-0 space-y-5 sm:space-y-6">
+          <section className="rounded-xl border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3 border-b pb-4">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary">
                 <UserRound className="h-5 w-5" />
@@ -572,7 +572,7 @@ function SettingsPage() {
             </form>
           </section>
 
-          <section className="rounded-xl border bg-card p-6">
+          <section className="rounded-xl border bg-card p-4 sm:p-6">
             <div className="flex items-center gap-3 border-b pb-4">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-warning-soft text-warning">
                 <KeyRound className="h-5 w-5" />

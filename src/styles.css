@@ -161,27 +161,79 @@ code {
 }
 
 @media print {
-  body * {
-    visibility: hidden;
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .receipt,
-  .receipt *,
-  .printable-report,
-  .printable-report * {
-    visibility: visible;
+
+  /* Receipt print mode: remove app shell and modal portal from layout so zero blank pages print */
+  body.receipt-dialog-open > :not(.receipt-print-root),
+  body:has(> .receipt-print-root) > :not(.receipt-print-root) {
+    display: none !important;
   }
-  .receipt {
-    position: absolute;
-    inset: 0 auto auto 0;
-    width: 80mm;
-    padding: 4mm;
+
+  body.receipt-dialog-open > .receipt-print-root,
+  body:has(> .receipt-print-root) > .receipt-print-root {
+    display: block !important;
+    position: static !important;
+    box-sizing: border-box !important;
+    width: 74mm;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 2mm 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
   }
+
+  body.receipt-dialog-open > .receipt-print-root[data-paper-width='58mm'],
+  body:has(> .receipt-print-root) > .receipt-print-root[data-paper-width='58mm'] {
+    width: 52mm;
+  }
+
+  .receipt-print-root .receipt {
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .receipt-print-root .receipt .text-foreground {
+    color: #000000 !important;
+  }
+
+  .receipt-print-root .receipt .text-muted-foreground {
+    color: #333333 !important;
+  }
+
+  .receipt-print-root .receipt .border-dashed {
+    border-color: #666666 !important;
+  }
+
+  /* Standard multi-page report printing (unaffected when receipt dialog is closed) */
   .printable-report {
-    position: absolute;
-    inset: 0;
     width: 100%;
-    padding: 12mm;
-    background: white;
-    color: black;
+    padding: 0;
+    background: #ffffff;
+    color: #000000;
+  }
+  .printable-report table {
+    page-break-inside: auto;
+  }
+  .printable-report tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .printable-report thead {
+    display: table-header-group;
   }
 }

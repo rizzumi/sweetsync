@@ -26,8 +26,10 @@ export type DbProduct = {
   category_code: string
   category_name: string
   description: string | null
-  /** Optional client-staged preview photo URL (requires proposed photo_url column for DB persistence). */
+  /** Optional product photo URL persisted in MySQL product.photo_url */
   photo_url?: string | null
+  /** Server-generated optimistic concurrency token */
+  version_token?: string
 }
 
 export type DbProductVariant = {
@@ -46,6 +48,8 @@ export type DbProductVariant = {
   /** Calculated strictly from SUM(inventory_movement.qty_change) */
   stock_qty: number
   movement_count: number
+  /** Server-generated optimistic concurrency token */
+  version_token?: string
 }
 
 export type DbVendor = {
@@ -56,6 +60,20 @@ export type DbVendor = {
   email: string | null
   address: string | null
   date_registered: string
+  /** Server-generated optimistic concurrency token */
+  version_token?: string
+}
+
+export type DbAuditLog = {
+  audit_id: number
+  employee_id: number | null
+  employee_name: string
+  employee_role: string
+  action_type: string
+  entity_type: string
+  entity_id: string | number | null
+  summary: string
+  created_at: string
 }
 
 export type MovementType =

@@ -132,3 +132,12 @@ function mysql_error_code(PDOException $e): int {
 function is_duplicate(PDOException $e): bool {
     return mysql_error_code($e) === 1062;
 }
+
+/** Deterministic optimistic-concurrency version token computed from editable fields. */
+function row_version_token(array $values): string {
+    $normalized = array_map(
+        fn($v) => $v === null ? '__NULL__' : (is_bool($v) ? ($v ? '1' : '0') : (string)$v),
+        $values
+    );
+    return substr(hash('sha256', implode("\x1f", $normalized)), 0, 16);
+}

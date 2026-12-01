@@ -4,6 +4,7 @@ import {
   Ban,
   CheckCircle2,
   Download,
+  Loader2,
   MoreHorizontal,
   Plus,
   ReceiptText,
@@ -12,6 +13,14 @@ import {
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -35,8 +44,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { PageHeader, StatusBadge } from '@/components/sweetsync/parts'
+import {
+  PageHeader,
+  PaginationBar,
+  StatusBadge,
+} from '@/components/sweetsync/parts'
 import { ReceiptDialog } from '@/components/sweetsync/receipt'
+import { downloadCsv } from '@/lib/csv'
 import {
   PAYMENT_METHOD_LABELS,
   SALE_STATUS_LABELS,
@@ -71,6 +85,8 @@ function SalesHistoryPage() {
   const [period, setPeriod] = useState<PeriodFilter>('month')
   const [page, setPage] = useState(1)
   const [receipt, setReceipt] = useState<DbSale | null>(null)
+  const [voidTarget, setVoidTarget] = useState<DbSale | null>(null)
+  const [voidBusy, setVoidBusy] = useState(false)
   const isOwner = user?.role === 'owner'
 
   const filtered = useMemo(() => {
@@ -139,24 +155,34 @@ function SalesHistoryPage() {
     }
   }
 
+  const confirmVoid = async () => {
+    if (!voidTarget) return
+    setVoidBusy(true)
+    try {
+      await changeStatus(voidTarget, 'voided')
+      setVoidTarget(null)
+    } finally {
+      setVoidBusy(false)
+    }
+  }
+
   const exportCsv = () => {
-    const header = [
-      'Receipt No.',
-      'Date',
-      'Transaction Type',
-      'Items',
-      'Payment Method',
-      'Status',
-      'Subtotal',
-      'Discount',
-      'Total Due',
-      'Reference / Note',
-      'Recorded By',
-    ]
-    const escape = (value: string | number) =>
-      `"${String(value).replace(/"/g, '""')}"`
-    const body = filtered.map((sale) =>
+    downloadCsv(
+      `sweetsync-sales-${new Date().toISOString().slice(0, 10)}.csv`,
       [
+        'Receipt No.',
+        'Date',
+        'Transaction Type',
+        'Items',
+        'Payment Method',
+        'Status',
+        'Subtotal',
+        'Discount',
+        'Total Due',
+        'Reference / Note',
+        'Recorded By',
+      ],
+      filtered.map((sale) => [
         sale.receipt_no,
         new Date(sale.sale_date).toLocaleString('en-PH'),
         'Walk-in customer',
@@ -173,22 +199,9 @@ function SalesHistoryPage() {
         sale.total_due.toFixed(2),
         sale.reference_no ?? '',
         sale.employee_name,
-      ]
-        .map(escape)
-        .join(','),
+      ]),
     )
-    const blob = new Blob(
-      [[header.map(escape).join(','), ...body].join('\n')],
-      {
-        type: 'text/csv;charset=utf-8',
-      },
-    )
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `sweetsync-sales-${new Date().toISOString().slice(0, 10)}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
+    toast.success(`Exported ${filtered.length} sales records to CSV.`)
   }
 
   return (
@@ -419,7 +432,7 @@ function SalesHistoryPage() {
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              onSelect={() => changeStatus(sale, 'voided')}
+                              onSelect={() => setVoidTarget(sale)}
                               className="text-destructive focus:text-destructive"
                             >
                               <Ban /> Void sale (returns stock)
@@ -435,36 +448,14 @@ function SalesHistoryPage() {
           </Table>
         )}
 
-        {filtered.length > PAGE_SIZE ? (
-          <div className="flex items-center justify-between border-t px-5 py-3.5 text-[13.5px] text-muted-foreground">
-            <p>
-              Showing {(currentPage - 1) * PAGE_SIZE + 1}–
-              {Math.min(currentPage * PAGE_SIZE, filtered.length)} of{' '}
-              {filtered.length}
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={currentPage === 1}
-                onClick={() => setPage(currentPage - 1)}
-              >
-                Previous
-              </Button>
-              <span>
-                Page {currentPage} of {pageCount}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={currentPage === pageCount}
-                onClick={() => setPage(currentPage + 1)}
-              >
-                Next
-              </Button>
-            </div>
-          </div>
-        ) : null}
+        <PaginationBar
+          page={currentPage}
+          pageCount={pageCount}
+          totalItems={filtered.length}
+          pageSize={PAGE_SIZE}
+          itemLabel="sales"
+          onPageChange={setPage}
+        />
       </div>
 
       <ReceiptDialog
@@ -472,6 +463,44 @@ function SalesHistoryPage() {
         settings={settings}
         onClose={() => setReceipt(null)}
       />
+
+      <Dialog
+        open={Boolean(voidTarget)}
+        onOpenChange={(open) => !open && !voidBusy && setVoidTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Void receipt {voidTarget?.receipt_no}?</DialogTitle>
+            <DialogDescription>
+              Voiding{' '}
+              <span className="font-semibold text-foreground">
+                {voidTarget?.receipt_no} (
+                {voidTarget ? formatPeso(voidTarget.total_due) : ''})
+              </span>{' '}
+              marks this sale as voided and automatically writes return stock
+              movements to restore deducted inventory in MySQL. This action is
+              recorded in the audit log.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={voidBusy}
+              onClick={() => setVoidTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={voidBusy}
+              onClick={() => void confirmVoid()}
+            >
+              {voidBusy ? <Loader2 className="animate-spin" /> : <Ban />}
+              Confirm void sale
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

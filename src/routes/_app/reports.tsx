@@ -24,6 +24,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { PageHeader, StatTile } from '@/components/sweetsync/parts'
+import { downloadCsv } from '@/lib/csv'
 import {
   MOVEMENT_TYPE_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -210,55 +211,41 @@ function ReportsPage() {
   }, [completedSales])
 
   const exportProductCsv = () => {
-    const header = [
-      'SKU',
-      'Product Name',
-      'Variant',
-      'Units Sold',
-      'Gross Revenue (PHP)',
-      'Revenue Share (%)',
-    ]
-    const escape = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`
-    const rows = productContribution.map((r) =>
+    downloadCsv(
+      `sweetsync-product-report-${new Date().toISOString().slice(0, 10)}.csv`,
       [
+        'SKU',
+        'Product Name',
+        'Variant',
+        'Units Sold',
+        'Gross Revenue (PHP)',
+        'Revenue Share (%)',
+      ],
+      productContribution.map((r) => [
         r.sku,
         r.productName,
         r.variantName,
         r.qtySold,
         r.revenue.toFixed(2),
         totalRevenue > 0 ? ((r.revenue / totalRevenue) * 100).toFixed(1) : '0.0',
-      ]
-        .map(escape)
-        .join(','),
+      ]),
     )
-    const blob = new Blob(
-      [[header.map(escape).join(','), ...rows].join('\n')],
-      {
-        type: 'text/csv;charset=utf-8',
-      },
-    )
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `sweetsync-product-report-${new Date().toISOString().slice(0, 10)}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
   }
 
   const exportMovementsCsv = () => {
-    const header = [
-      'Date',
-      'SKU',
-      'Product',
-      'Variant',
-      'Movement Type',
-      'Qty Change',
-      'Remarks',
-      'Employee',
-    ]
-    const escape = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`
-    const rows = movementsInPeriod.map((m) =>
+    downloadCsv(
+      `sweetsync-inventory-movements-${new Date().toISOString().slice(0, 10)}.csv`,
       [
+        'Date',
+        'SKU',
+        'Product',
+        'Variant',
+        'Movement Type',
+        'Qty Change',
+        'Remarks',
+        'Employee',
+      ],
+      movementsInPeriod.map((m) => [
         m.movement_date,
         m.sku,
         m.product_name,
@@ -267,22 +254,8 @@ function ReportsPage() {
         m.qty_change,
         m.remarks ?? '',
         m.employee_name,
-      ]
-        .map(escape)
-        .join(','),
+      ]),
     )
-    const blob = new Blob(
-      [[header.map(escape).join(','), ...rows].join('\n')],
-      {
-        type: 'text/csv;charset=utf-8',
-      },
-    )
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `sweetsync-inventory-movements-${new Date().toISOString().slice(0, 10)}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
   }
 
   return (

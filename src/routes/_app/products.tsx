@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
   Archive,
@@ -38,6 +38,7 @@ import {
 } from '@/components/ui/select'
 import {
   PageHeader,
+  PaginationBar,
   ProductSwatch,
   StatTile,
   StockPill,
@@ -53,9 +54,11 @@ export const Route = createFileRoute('/_app/products')({
 })
 
 type StatusFilter = 'all' | 'active' | 'inactive'
+const PRODUCTS_PAGE_SIZE = 8
 
 function ProductsPage() {
   const {
+    user,
     categories,
     products,
     variants,
@@ -70,9 +73,11 @@ function ProductsPage() {
     toggleVariant,
   } = useSweetSync()
 
+  const isOwner = user?.role === 'owner'
   const [query, setQuery] = useState('')
   const [categoryId, setCategoryId] = useState<number | 'all'>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [page, setPage] = useState(1)
 
   const [productModalOpen, setProductModalOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState<DbProduct | null>(null)
@@ -124,6 +129,15 @@ function ProductsPage() {
 
   const activeVariantsCount = variants.filter((v) => v.is_active).length
   const inactiveVariantsCount = variants.length - activeVariantsCount
+  const pageCount = Math.max(
+    1,
+    Math.ceil(filteredProducts.length / PRODUCTS_PAGE_SIZE),
+  )
+  const safePage = Math.min(page, pageCount)
+  const visibleProducts = filteredProducts.slice(
+    (safePage - 1) * PRODUCTS_PAGE_SIZE,
+    safePage * PRODUCTS_PAGE_SIZE,
+  )
 
   const handleConfirmToggle = async () => {
     if (!confirmToggle) return
@@ -155,26 +169,32 @@ function ProductsPage() {
         title="Products Management"
         description="Manage Aying's Homemade Pastillas product catalog, categories, SKUs, variant pricing, and product photos."
         actions={
-          <>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setVariantParentProduct(products[0] ?? null)
-                setEditingVariant(null)
-                setVariantModalOpen(true)
-              }}
-            >
-              <Tag /> Add Variant / SKU
-            </Button>
-            <Button
-              onClick={() => {
-                setEditingProduct(null)
-                setProductModalOpen(true)
-              }}
-            >
-              <Plus /> Add Product
-            </Button>
-          </>
+          isOwner ? (
+            <>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setVariantParentProduct(products[0] ?? null)
+                  setEditingVariant(null)
+                  setVariantModalOpen(true)
+                }}
+              >
+                <Tag /> Add Variant / SKU
+              </Button>
+              <Button
+                onClick={() => {
+                  setEditingProduct(null)
+                  setProductModalOpen(true)
+                }}
+              >
+                <Plus /> Add Product
+              </Button>
+            </>
+          ) : (
+            <span className="rounded-lg border bg-card px-3.5 py-2 text-[13px] text-muted-foreground">
+              View-only catalog · Owner required for edits
+            </span>
+          )
         }
       />
 
@@ -206,7 +226,10 @@ function ProductsPage() {
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setPage(1)
+            }}
             placeholder="Search product name, code (P001), SKU (SS-001-01), or variant…"
             aria-label="Search products"
             className="pl-10"
@@ -215,7 +238,10 @@ function ProductsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setCategoryId('all')}
+            onClick={() => {
+              setCategoryId('all')
+              setPage(1)
+            }}
             className={cn(
               'rounded-full border px-3.5 py-2 text-[13.5px] font-medium transition-colors',
               categoryId === 'all'
@@ -233,7 +259,10 @@ function ProductsPage() {
               <button
                 key={cat.category_id}
                 type="button"
-                onClick={() => setCategoryId(cat.category_id)}
+                onClick={() => {
+                  setCategoryId(cat.category_id)
+                  setPage(1)
+                }}
                 className={cn(
                   'rounded-full border px-3.5 py-2 text-[13.5px] font-medium transition-colors',
                   categoryId === cat.category_id
@@ -247,7 +276,10 @@ function ProductsPage() {
           })}
           <Select
             value={statusFilter}
-            onValueChange={(v) => setStatusFilter(v as StatusFilter)}
+            onValueChange={(v) => {
+              setStatusFilter(v as StatusFilter)
+              setPage(1)
+            }}
           >
             <SelectTrigger className="h-10.5 w-44" aria-label="Variant status">
               <SelectValue />
@@ -271,8 +303,9 @@ function ProductsPage() {
           </p>
         </div>
       ) : (
+        <div className="space-y-4">
         <div className="grid gap-4 md:grid-cols-2">
-          {filteredProducts.map((product) => {
+          {visibleProducts.map((product) => {
             const pVariants = variantsByProduct.get(product.product_id) ?? []
             const photoUrl =
               product.photo_url ?? productPhotos[product.product_id] ?? null
@@ -307,29 +340,31 @@ function ProductsPage() {
                       </p>
                     ) : null}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setEditingProduct(product)
-                        setProductModalOpen(true)
-                      }}
-                    >
-                      <Pencil className="h-3.5 w-3.5" /> Edit
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        setVariantParentProduct(product)
-                        setEditingVariant(null)
-                        setVariantModalOpen(true)
-                      }}
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Variant
-                    </Button>
-                  </div>
+                  {isOwner ? (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditingProduct(product)
+                          setProductModalOpen(true)
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          setVariantParentProduct(product)
+                          setEditingVariant(null)
+                          setVariantModalOpen(true)
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Variant
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="mt-4 divide-y rounded-xl border bg-background/50">
@@ -392,44 +427,46 @@ function ProductsPage() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Edit variant ${variant.variant_name}`}
-                              onClick={() => {
-                                setVariantParentProduct(product)
-                                setEditingVariant(variant)
-                                setVariantModalOpen(true)
-                              }}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={
-                                variant.is_active
-                                  ? `Deactivate ${variant.variant_name}`
-                                  : `Activate ${variant.variant_name}`
-                              }
-                              onClick={() =>
-                                setConfirmToggle({
-                                  variant,
-                                  nextActive: !variant.is_active,
-                                })
-                              }
-                            >
-                              <Archive
-                                className={cn(
-                                  'h-4 w-4',
+                          {isOwner ? (
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Edit variant ${variant.variant_name}`}
+                                onClick={() => {
+                                  setVariantParentProduct(product)
+                                  setEditingVariant(variant)
+                                  setVariantModalOpen(true)
+                                }}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={
                                   variant.is_active
-                                    ? 'text-muted-foreground'
-                                    : 'text-success',
-                                )}
-                              />
-                            </Button>
-                          </div>
+                                    ? `Deactivate ${variant.variant_name}`
+                                    : `Activate ${variant.variant_name}`
+                                }
+                                onClick={() =>
+                                  setConfirmToggle({
+                                    variant,
+                                    nextActive: !variant.is_active,
+                                  })
+                                }
+                              >
+                                <Archive
+                                  className={cn(
+                                    'h-4 w-4',
+                                    variant.is_active
+                                      ? 'text-muted-foreground'
+                                      : 'text-success',
+                                  )}
+                                />
+                              </Button>
+                            </div>
+                          ) : null}
                         </div>
                       )
                     })
@@ -438,6 +475,17 @@ function ProductsPage() {
               </article>
             )
           })}
+        </div>
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <PaginationBar
+            page={safePage}
+            pageCount={pageCount}
+            totalItems={filteredProducts.length}
+            pageSize={PRODUCTS_PAGE_SIZE}
+            itemLabel="products"
+            onPageChange={setPage}
+          />
+        </div>
         </div>
       )}
 
@@ -576,6 +624,7 @@ function ProductFormDialog({
       product_name: string
       category_id: number
       description?: string | null
+      expected_version?: string
     },
     photoAction: PhotoAction,
   ) => Promise<void>
@@ -628,6 +677,7 @@ function ProductFormBody({
       product_name: string
       category_id: number
       description?: string | null
+      expected_version?: string
     },
     photoAction: PhotoAction,
   ) => Promise<void>
@@ -649,6 +699,7 @@ function ProductFormBody({
   const [removeExistingPhoto, setRemoveExistingPhoto] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const submittingRef = useRef(false)
 
   const handlePhotoSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -678,6 +729,7 @@ function ProductFormBody({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (submittingRef.current) return
     setError(null)
     if (!code.trim() || !name.trim()) {
       setError('Product code and product name are required.')
@@ -689,6 +741,7 @@ function ProductFormBody({
         ? { type: 'remove' }
         : { type: 'none' }
 
+    submittingRef.current = true
     setSaving(true)
     try {
       await onSave(
@@ -698,6 +751,7 @@ function ProductFormBody({
           product_name: name.trim(),
           category_id: Number(categoryId),
           description: description.trim() || null,
+          expected_version: product?.version_token,
         },
         photoAction,
       )
@@ -705,6 +759,7 @@ function ProductFormBody({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save product.')
     } finally {
+      submittingRef.current = false
       setSaving(false)
     }
   }
@@ -882,6 +937,7 @@ function VariantFormDialog({
       variant_name: string
       price: number | null
       is_active: boolean
+      expected_version?: string
     },
     photoAction: PhotoAction,
   ) => Promise<void>
@@ -933,6 +989,7 @@ function VariantFormBody({
       variant_name: string
       price: number | null
       is_active: boolean
+      expected_version?: string
     },
     photoAction: PhotoAction,
   ) => Promise<void>
@@ -959,6 +1016,7 @@ function VariantFormBody({
   const [removeExistingPhoto, setRemoveExistingPhoto] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const submittingRef = useRef(false)
 
   const currentParent =
     products.find((p) => String(p.product_id) === productId) ?? targetProd
@@ -991,6 +1049,7 @@ function VariantFormBody({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (submittingRef.current) return
     setError(null)
     if (!sku.trim() || !variantName.trim()) {
       setError('SKU and variant name are required.')
@@ -1012,6 +1071,7 @@ function VariantFormBody({
         ? { type: 'remove' }
         : { type: 'none' }
 
+    submittingRef.current = true
     setSaving(true)
     try {
       await onSave(
@@ -1022,6 +1082,7 @@ function VariantFormBody({
           variant_name: variantName.trim(),
           price: parsedPrice,
           is_active: isActive,
+          expected_version: variant?.version_token,
         },
         photoAction,
       )
@@ -1029,6 +1090,7 @@ function VariantFormBody({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save variant.')
     } finally {
+      submittingRef.current = false
       setSaving(false)
     }
   }

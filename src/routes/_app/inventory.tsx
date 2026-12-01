@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Boxes,
+  Download,
   History,
   Loader2,
   PackagePlus,
@@ -47,10 +48,12 @@ import {
 } from '@/components/ui/table'
 import {
   PageHeader,
+  PaginationBar,
   ProductSwatch,
   StatTile,
   StockPill,
 } from '@/components/sweetsync/parts'
+import { downloadCsv } from '@/lib/csv'
 import {
   MOVEMENT_TYPE_LABELS,
   type DbProductVariant,
@@ -71,9 +74,12 @@ export const Route = createFileRoute('/_app/inventory')({
 
 type StockFilter = 'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
 type ModalPreset = 'restock' | 'adjustment' | 'waste'
+const STOCK_PAGE_SIZE = 12
+const MOVE_PAGE_SIZE = 15
 
 function InventoryPage() {
   const {
+    user,
     categories,
     products,
     variants,
@@ -84,9 +90,11 @@ function InventoryPage() {
     createMovement,
   } = useSweetSync()
 
+  const isOwner = user?.role === 'owner'
   const [stockQuery, setStockQuery] = useState('')
   const [categoryId, setCategoryId] = useState<string>('all')
   const [stockFilter, setStockFilter] = useState<StockFilter>('all')
+  const [stockPage, setStockPage] = useState(1)
 
   const [moveProductFilter, setMoveProductFilter] = useState<string>('all')
   const [moveTypeFilter, setMoveTypeFilter] = useState<'all' | MovementType>(
@@ -94,6 +102,7 @@ function InventoryPage() {
   )
   const [moveDateFrom, setMoveDateFrom] = useState('')
   const [moveDateTo, setMoveDateTo] = useState('')
+  const [movePage, setMovePage] = useState(1)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [modalPreset, setModalPreset] = useState<ModalPreset>('restock')
@@ -171,6 +180,57 @@ function InventoryPage() {
     })
   }, [movements, moveProductFilter, moveTypeFilter, moveDateFrom, moveDateTo])
 
+  const stockPageCount = Math.max(
+    1,
+    Math.ceil(filteredVariants.length / STOCK_PAGE_SIZE),
+  )
+  const safeStockPage = Math.min(stockPage, stockPageCount)
+  const visibleVariants = filteredVariants.slice(
+    (safeStockPage - 1) * STOCK_PAGE_SIZE,
+    safeStockPage * STOCK_PAGE_SIZE,
+  )
+
+  const movePageCount = Math.max(
+    1,
+    Math.ceil(filteredMovements.length / MOVE_PAGE_SIZE),
+  )
+  const safeMovePage = Math.min(movePage, movePageCount)
+  const visibleMovements = filteredMovements.slice(
+    (safeMovePage - 1) * MOVE_PAGE_SIZE,
+    safeMovePage * MOVE_PAGE_SIZE,
+  )
+
+  const exportStockCsv = () => {
+    downloadCsv(
+      `sweetsync-inventory-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        'SKU',
+        'Product Code',
+        'Product',
+        'Variant',
+        'Category',
+        'Selling Price',
+        'On Hand',
+        'Low-Stock Threshold',
+        'Movements',
+        'Status',
+      ],
+      filteredVariants.map((v) => [
+        v.sku,
+        v.product_code,
+        v.product_name,
+        v.variant_name,
+        v.category_name,
+        v.price ?? '',
+        v.stock_qty,
+        getVariantThreshold(v.variant_id),
+        v.movement_count,
+        v.is_active ? 'Active' : 'Archived',
+      ]),
+    )
+    toast.success(`Exported ${filteredVariants.length} inventory SKUs to CSV.`)
+  }
+
   const openMovementModal = (
     preset: ModalPreset,
     variant: DbProductVariant | null = null,
@@ -188,6 +248,9 @@ function InventoryPage() {
         description="Current stock per product variant is calculated directly from inventory_movement records."
         actions={
           <>
+            <Button variant="outline" onClick={exportStockCsv}>
+              <Download className="h-4 w-4" /> Export Stock CSV
+            </Button>
             <Button
               variant="outline"
               onClick={() => openMovementModal('waste')}
@@ -195,12 +258,14 @@ function InventoryPage() {
               <Trash2 className="h-4 w-4 text-destructive" /> Record Waste /
               Damage
             </Button>
-            <Button
-              variant="outline"
-              onClick={() => openMovementModal('adjustment')}
-            >
-              <SlidersHorizontal className="h-4 w-4" /> Adjust Quantity
-            </Button>
+            {isOwner ? (
+              <Button
+                variant="outline"
+                onClick={() => openMovementModal('adjustment')}
+              >
+                <SlidersHorizontal className="h-4 w-4" /> Adjust Quantity
+              </Button>
+            ) : null}
             <Button onClick={() => openMovementModal('restock')}>
               <PackagePlus className="h-4 w-4" /> Receive / Restock
             </Button>
@@ -256,14 +321,23 @@ function InventoryPage() {
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={stockQuery}
-                  onChange={(e) => setStockQuery(e.target.value)}
+                  onChange={(e) => {
+                    setStockQuery(e.target.value)
+                    setStockPage(1)
+                  }}
                   placeholder="Search variant SKU, product name, or pack size…"
                   aria-label="Search inventory variants"
                   className="pl-10"
                 />
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
-                <Select value={categoryId} onValueChange={setCategoryId}>
+                <Select
+                  value={categoryId}
+                  onValueChange={(v) => {
+                    setCategoryId(v)
+                    setStockPage(1)
+                  }}
+                >
                   <SelectTrigger className="h-10.5 w-44" aria-label="Category">
                     <SelectValue />
                   </SelectTrigger>
@@ -282,7 +356,10 @@ function InventoryPage() {
 
                 <Select
                   value={stockFilter}
-                  onValueChange={(v) => setStockFilter(v as StockFilter)}
+                  onValueChange={(v) => {
+                    setStockFilter(v as StockFilter)
+                    setStockPage(1)
+                  }}
                 >
                   <SelectTrigger
                     className="h-10.5 w-48"
@@ -321,7 +398,7 @@ function InventoryPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredVariants.map((variant) => {
+                  {visibleVariants.map((variant) => {
                     const threshold = getVariantThreshold(variant.variant_id)
                     const maxBar = Math.max(threshold * 3, variant.stock_qty, 10)
                     return (
@@ -400,15 +477,17 @@ function InventoryPage() {
                             >
                               <PackagePlus className="h-3.5 w-3.5" /> Restock
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                openMovementModal('adjustment', variant)
-                              }
-                            >
-                              Adjust
-                            </Button>
+                            {isOwner ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  openMovementModal('adjustment', variant)
+                                }
+                              >
+                                Adjust
+                              </Button>
+                            ) : null}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -417,6 +496,14 @@ function InventoryPage() {
                 </TableBody>
               </Table>
             )}
+            <PaginationBar
+              page={safeStockPage}
+              pageCount={stockPageCount}
+              totalItems={filteredVariants.length}
+              pageSize={STOCK_PAGE_SIZE}
+              itemLabel="variants"
+              onPageChange={setStockPage}
+            />
           </div>
         </TabsContent>
 
@@ -425,7 +512,10 @@ function InventoryPage() {
             <div className="flex flex-wrap items-center gap-3 border-b p-4">
               <Select
                 value={moveProductFilter}
-                onValueChange={setMoveProductFilter}
+                onValueChange={(v) => {
+                  setMoveProductFilter(v)
+                  setMovePage(1)
+                }}
               >
                 <SelectTrigger className="h-10.5 w-56" aria-label="Product">
                   <SelectValue placeholder="All products" />
@@ -445,9 +535,10 @@ function InventoryPage() {
 
               <Select
                 value={moveTypeFilter}
-                onValueChange={(v) =>
+                onValueChange={(v) => {
                   setMoveTypeFilter(v as 'all' | MovementType)
-                }
+                  setMovePage(1)
+                }}
               >
                 <SelectTrigger
                   className="h-10.5 w-52"
@@ -471,7 +562,10 @@ function InventoryPage() {
                 <Input
                   type="date"
                   value={moveDateFrom}
-                  onChange={(e) => setMoveDateFrom(e.target.value)}
+                  onChange={(e) => {
+                    setMoveDateFrom(e.target.value)
+                    setMovePage(1)
+                  }}
                   aria-label="From date"
                   className="w-40"
                 />
@@ -479,7 +573,10 @@ function InventoryPage() {
                 <Input
                   type="date"
                   value={moveDateTo}
-                  onChange={(e) => setMoveDateTo(e.target.value)}
+                  onChange={(e) => {
+                    setMoveDateTo(e.target.value)
+                    setMovePage(1)
+                  }}
                   aria-label="To date"
                   className="w-40"
                 />
@@ -497,6 +594,7 @@ function InventoryPage() {
                     setMoveTypeFilter('all')
                     setMoveDateFrom('')
                     setMoveDateTo('')
+                    setMovePage(1)
                   }}
                 >
                   Clear filters
@@ -534,7 +632,7 @@ function InventoryPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredMovements.map((m) => {
+                  {visibleMovements.map((m) => {
                     const positive = m.qty_change > 0
                     return (
                       <TableRow key={m.movement_id}>
@@ -583,6 +681,14 @@ function InventoryPage() {
                 </TableBody>
               </Table>
             )}
+            <PaginationBar
+              page={safeMovePage}
+              pageCount={movePageCount}
+              totalItems={filteredMovements.length}
+              pageSize={MOVE_PAGE_SIZE}
+              itemLabel="movements"
+              onPageChange={setMovePage}
+            />
           </div>
         </TabsContent>
       </Tabs>
@@ -591,6 +697,7 @@ function InventoryPage() {
         open={modalOpen}
         onOpenChange={setModalOpen}
         preset={modalPreset}
+        isOwner={isOwner}
         initialVariant={selectedVariant}
         variants={variants}
         onSave={async (input) => {
@@ -659,6 +766,7 @@ function MovementFormDialog({
   open,
   onOpenChange,
   preset,
+  isOwner,
   initialVariant,
   variants,
   onSave,
@@ -666,6 +774,7 @@ function MovementFormDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   preset: ModalPreset
+  isOwner: boolean
   initialVariant: DbProductVariant | null
   variants: DbProductVariant[]
   onSave: (input: {
@@ -695,6 +804,7 @@ function MovementFormDialog({
           <MovementFormBody
             key={`${preset}-${initialVariant?.variant_id ?? 'default'}`}
             preset={preset}
+            isOwner={isOwner}
             initialVariant={initialVariant}
             variants={variants}
             onOpenChange={onOpenChange}
@@ -708,12 +818,14 @@ function MovementFormDialog({
 
 function MovementFormBody({
   preset,
+  isOwner,
   initialVariant,
   variants,
   onOpenChange,
   onSave,
 }: {
   preset: ModalPreset
+  isOwner: boolean
   initialVariant: DbProductVariant | null
   variants: DbProductVariant[]
   onOpenChange: (open: boolean) => void
@@ -735,7 +847,9 @@ function MovementFormBody({
       ? 'restock'
       : preset === 'waste'
         ? 'waste'
-        : 'adjustment',
+        : isOwner
+          ? 'adjustment'
+          : 'restock',
   )
   const [direction, setDirection] = useState<'add' | 'deduct'>(() =>
     preset === 'waste' ? 'deduct' : 'add',
@@ -746,11 +860,13 @@ function MovementFormBody({
   )
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const submittingRef = useRef(false)
 
   const selected = variants.find((v) => String(v.variant_id) === variantId)
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (submittingRef.current) return
     setError(null)
     const parsedQty = Math.round(Number(qty))
     if (!parsedQty || parsedQty <= 0) {
@@ -777,6 +893,7 @@ function MovementFormBody({
       return
     }
 
+    submittingRef.current = true
     setSaving(true)
     try {
       await onSave({
@@ -791,6 +908,7 @@ function MovementFormBody({
         err instanceof Error ? err.message : 'Unable to record stock movement.',
       )
     } finally {
+      submittingRef.current = false
       setSaving(false)
     }
   }
@@ -833,10 +951,16 @@ function MovementFormBody({
                   <SelectItem value="production">
                     Kitchen Production Run
                   </SelectItem>
-                  <SelectItem value="opening">Opening Stock Balance</SelectItem>
-                  <SelectItem value="adjustment">
-                    Manual Stock Adjustment
-                  </SelectItem>
+                  {isOwner ? (
+                    <SelectItem value="opening">
+                      Opening Stock Balance (Owner)
+                    </SelectItem>
+                  ) : null}
+                  {isOwner ? (
+                    <SelectItem value="adjustment">
+                      Manual Stock Adjustment (Owner)
+                    </SelectItem>
+                  ) : null}
                   <SelectItem value="waste">Damaged / Wasted Items</SelectItem>
                   <SelectItem value="return">Customer / Item Return</SelectItem>
                 </SelectContent>

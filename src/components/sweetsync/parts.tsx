@@ -1,5 +1,6 @@
-import type { LucideIcon } from 'lucide-react'
+import { ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import {
   getProductSwatch,
   SALE_STATUS_LABELS,
@@ -179,5 +180,60 @@ export function StockPill({
     <span className="inline-flex items-center rounded-full bg-success-soft px-2.5 py-0.5 text-[12px] font-semibold text-success">
       {stockQty} in stock
     </span>
+  )
+}
+
+export function PaginationBar({
+  page,
+  pageCount,
+  totalItems,
+  pageSize,
+  itemLabel = 'records',
+  onPageChange,
+}: {
+  page: number
+  pageCount: number
+  totalItems: number
+  pageSize: number
+  itemLabel?: string
+  onPageChange: (nextPage: number) => void
+}) {
+  if (totalItems <= pageSize && pageCount <= 1) return null
+  const safePage = Math.min(Math.max(1, page), Math.max(1, pageCount))
+  const start = totalItems === 0 ? 0 : (safePage - 1) * pageSize + 1
+  const end = Math.min(totalItems, safePage * pageSize)
+
+  return (
+    <nav
+      aria-label={`${itemLabel} pagination`}
+      className="flex flex-col gap-2.5 border-t bg-muted/20 px-5 py-3.5 text-[13px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between print:hidden"
+    >
+      <span className="tabular">
+        Showing <strong className="font-semibold text-foreground">{start}</strong>
+        –<strong className="font-semibold text-foreground">{end}</strong> of{' '}
+        <strong className="font-semibold text-foreground">{totalItems}</strong>{' '}
+        {itemLabel} · Page {safePage} of {Math.max(1, pageCount)}
+      </span>
+      <div className="flex items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(Math.max(1, safePage - 1))}
+        >
+          <ChevronLeft className="h-4 w-4" /> Previous
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={safePage >= pageCount}
+          onClick={() => onPageChange(Math.min(pageCount, safePage + 1))}
+        >
+          Next <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+    </nav>
   )
 }

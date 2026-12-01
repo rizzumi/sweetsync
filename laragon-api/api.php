@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/lib/helpers.php';
+require_once __DIR__ . '/handlers/audit.php';
 require_once __DIR__ . '/handlers/auth.php';
 require_once __DIR__ . '/handlers/vendors.php';
 require_once __DIR__ . '/handlers/catalog.php';
@@ -18,6 +19,9 @@ header('Access-Control-Allow-Headers: Content-Type, X-Requested-With');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, private');
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header('Referrer-Policy: same-origin');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
     exit;
@@ -76,8 +80,10 @@ try {
     if ($action === 'logout' && $method === 'POST') handle_logout();
     if ($action === 'users') handle_users();
     if ($action === 'create_user' && $method === 'POST') handle_create_user();
+    if ($action === 'toggle_user_status' && $method === 'POST') handle_toggle_user_status();
     if ($action === 'change_password' && $method === 'POST') handle_change_password();
     if ($action === 'update_profile' && $method === 'POST') handle_update_profile();
+    if ($action === 'audit_logs') handle_audit_logs();
 
     // Vendors (Suppliers)
     if ($action === 'vendors') handle_vendors();

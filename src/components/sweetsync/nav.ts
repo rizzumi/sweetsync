@@ -2,6 +2,7 @@ import {
   BarChart3,
   Boxes,
   Candy,
+  ClipboardList,
   History,
   LayoutDashboard,
   Settings,
@@ -20,6 +21,7 @@ export type AppPath =
   | '/inventory'
   | '/reports'
   | '/users'
+  | '/audit-log'
   | '/settings'
 
 export type NavItem = {
@@ -109,6 +111,14 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: ShieldCheck,
         ownerOnly: true,
         description: 'Employee accounts and permissions',
+      },
+      {
+        label: 'Audit Log',
+        shortLabel: 'Audit',
+        to: '/audit-log',
+        icon: ClipboardList,
+        ownerOnly: true,
+        description: 'Accountability trail of employee actions',
       },
       {
         label: 'Settings',

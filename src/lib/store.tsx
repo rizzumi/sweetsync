@@ -6,7 +6,7 @@ import {
   useMemo,
   useState,
 } from 'react'
-import { api, type ApiUser } from './api'
+import { ApiError, api, type ApiUser } from './api'
 import {
   DB_CATEGORIES,
   DB_PRODUCTS,
@@ -43,6 +43,7 @@ export type NewSaleInput = {
   cash_received?: number
   reference_no?: string
   allow_override?: boolean
+  client_request_id?: string
 }
 
 type StoreValue = {
@@ -81,6 +82,7 @@ type StoreValue = {
     email?: string | null
     address?: string | null
     date_registered?: string
+    expected_version?: string
   }) => Promise<DbVendor>
   deleteVendor: (vendor_id: number) => Promise<void>
 
@@ -90,6 +92,7 @@ type StoreValue = {
     product_name: string
     category_id: number
     description?: string | null
+    expected_version?: string
   }) => Promise<number>
   uploadProductPhoto: (product_id: number, file: File) => Promise<string>
   deleteProductPhoto: (product_id: number) => Promise<void>
@@ -100,6 +103,7 @@ type StoreValue = {
     variant_name: string
     price: number | null
     is_active: boolean
+    expected_version?: string
   }) => Promise<number>
   uploadVariantPhoto: (variant_id: number, file: File) => Promise<string>
   deleteVariantPhoto: (variant_id: number) => Promise<void>
@@ -345,24 +349,32 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       email?: string | null
       address?: string | null
       date_registered?: string
+      expected_version?: string
     }) => {
-      const res = await api.saveVendor(input)
-      setVendors((prev) => {
-        const exists = prev.some((v) => v.vendor_id === res.vendor.vendor_id)
-        const next = exists
-          ? prev.map((v) =>
-              v.vendor_id === res.vendor.vendor_id ? res.vendor : v,
-            )
-          : [res.vendor, ...prev]
-        return next.sort((a, b) =>
-          `${a.last_name} ${a.first_name}`.localeCompare(
-            `${b.last_name} ${b.first_name}`,
-          ),
-        )
-      })
-      return res.vendor
+      try {
+        const res = await api.saveVendor(input)
+        setVendors((prev) => {
+          const exists = prev.some((v) => v.vendor_id === res.vendor.vendor_id)
+          const next = exists
+            ? prev.map((v) =>
+                v.vendor_id === res.vendor.vendor_id ? res.vendor : v,
+              )
+            : [res.vendor, ...prev]
+          return next.sort((a, b) =>
+            `${a.last_name} ${a.first_name}`.localeCompare(
+              `${b.last_name} ${b.first_name}`,
+            ),
+          )
+        })
+        return res.vendor
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          void refreshData().catch(() => undefined)
+        }
+        throw err
+      }
     },
-    [],
+    [refreshData],
   )
 
   const deleteVendor = useCallback(async (vendor_id: number) => {
@@ -377,19 +389,27 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       product_name: string
       category_id: number
       description?: string | null
+      expected_version?: string
     }) => {
-      const res = await api.saveProduct(input)
-      setCategories(res.categories)
-      setProducts(res.products)
-      setVariants(res.variants)
-      const dbPhotos: Record<number, string> = {}
-      for (const p of res.products) {
-        if (p.photo_url) dbPhotos[p.product_id] = p.photo_url
+      try {
+        const res = await api.saveProduct(input)
+        setCategories(res.categories)
+        setProducts(res.products)
+        setVariants(res.variants)
+        const dbPhotos: Record<number, string> = {}
+        for (const p of res.products) {
+          if (p.photo_url) dbPhotos[p.product_id] = p.photo_url
+        }
+        setProductPhotos(dbPhotos)
+        return res.product_id
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          void refreshData().catch(() => undefined)
+        }
+        throw err
       }
-      setProductPhotos(dbPhotos)
-      return res.product_id
     },
-    [],
+    [refreshData],
   )
 
   const uploadProductPhoto = useCallback(
@@ -428,14 +448,22 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       variant_name: string
       price: number | null
       is_active: boolean
+      expected_version?: string
     }) => {
-      const res = await api.saveVariant(input)
-      setCategories(res.categories)
-      setProducts(res.products)
-      setVariants(res.variants)
-      return res.variant_id
+      try {
+        const res = await api.saveVariant(input)
+        setCategories(res.categories)
+        setProducts(res.products)
+        setVariants(res.variants)
+        return res.variant_id
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          void refreshData().catch(() => undefined)
+        }
+        throw err
+      }
     },
-    [],
+    [refreshData],
   )
 
   const uploadVariantPhoto = useCallback(
@@ -490,6 +518,7 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       discount: input.discount ?? 0,
       reference_no: input.reference_no ?? null,
       allow_override: input.allow_override ?? false,
+      client_request_id: input.client_request_id,
     })
     setCategories(res.categories)
     setProducts(res.products)

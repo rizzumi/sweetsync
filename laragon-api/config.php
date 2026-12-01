@@ -26,6 +26,10 @@ define('ALLOWED_ORIGINS', array_map('trim', explode(',', env_or(
     'http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173'
 ))));
 
+// Never leak raw PHP/PDO error traces into JSON API responses.
+ini_set('display_errors', '0');
+ini_set('html_errors', '0');
+
 // All timestamps written by the API use Philippine time.
 date_default_timezone_set(env_or('APP_TIMEZONE', 'Asia/Manila'));
 

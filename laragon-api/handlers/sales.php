@@ -110,19 +110,22 @@ function handle_sales(): never {
 }
 
 function next_receipt_no(PDO $pdo): string {
-    $row = $pdo->query("SELECT receipt_no FROM sale WHERE receipt_no REGEXP '^AY-[0-9]+$' ORDER BY CAST(SUBSTRING(receipt_no, 4) AS UNSIGNED) DESC LIMIT 1")->fetch();
+    $row = $pdo->query("SELECT receipt_no FROM sale WHERE receipt_no REGEXP '^AY-[0-9]+$' ORDER BY CAST(SUBSTRING(receipt_no, 4) AS UNSIGNED) DESC LIMIT 1 FOR UPDATE")->fetch();
     $lastNum = $row ? (int)substr($row['receipt_no'], 3) : 1000;
     return 'AY-' . ($lastNum + 1);
 }
 
 /**
  * Ensures inventory is deducted for all items of a completed sale exactly once.
+ * Locks affected product_variant rows in ascending variant_id order to avoid deadlocks
+ * and prevent concurrent sales from driving stock below zero.
  */
 function deduct_sale_inventory(PDO $pdo, int $saleId, int $employeeId, string $receiptNo, bool $allowOverride): void {
-    $stmt = $pdo->prepare('SELECT sale_item_id, variant_id, qty FROM sale_item WHERE sale_id = ?');
+    $stmt = $pdo->prepare('SELECT sale_item_id, variant_id, qty FROM sale_item WHERE sale_id = ? ORDER BY variant_id ASC, sale_item_id ASC');
     $stmt->execute([$saleId]);
     $items = $stmt->fetchAll();
 
+    $lockVar = $pdo->prepare('SELECT variant_id FROM product_variant WHERE variant_id = ? FOR UPDATE');
     $chkMove = $pdo->prepare("SELECT COUNT(*) FROM inventory_movement WHERE sale_item_id = ? AND movement_type = 'sale'");
     $chkStock = $pdo->prepare('SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?');
     $insMove = $pdo->prepare("INSERT INTO inventory_movement (variant_id, employee_id, sale_item_id, movement_date, movement_type, qty_change, remarks) VALUES (?, ?, ?, ?, 'sale', ?, ?)");
@@ -131,6 +134,9 @@ function deduct_sale_inventory(PDO $pdo, int $saleId, int $employeeId, string $r
         $saleItemId = (int)$item['sale_item_id'];
         $variantId = (int)$item['variant_id'];
         $qty = (int)$item['qty'];
+
+        // Serialize concurrent deductions on the same SKU
+        $lockVar->execute([$variantId]);
 
         // Safeguard against double deduction
         $chkMove->execute([$saleItemId]);
@@ -163,6 +169,16 @@ function handle_sale_create(): never {
     $rawItems = $in['items'] ?? null;
     if (!is_array($rawItems) || count($rawItems) === 0) fail('Add at least one item to the sale.');
 
+    $clientRequestId = str_field($in, 'client_request_id', 64, false, 'Request token');
+    if ($clientRequestId !== null) {
+        $recent = isset($_SESSION['recent_sale_tokens']) && is_array($_SESSION['recent_sale_tokens'])
+            ? $_SESSION['recent_sale_tokens']
+            : [];
+        if (isset($recent[$clientRequestId])) {
+            fail('This sale was already submitted (duplicate request blocked). Check Sales History.', 409);
+        }
+    }
+
     $status = trim((string)($in['sale_status'] ?? 'completed'));
     if (!in_array($status, ['draft', 'completed'], true)) fail('Invalid sale status.');
 
@@ -186,6 +202,7 @@ function handle_sale_create(): never {
 
         $subtotalCents = 0;
         $seenVariants = [];
+        $itemCount = 0;
         foreach ($rawItems as $line) {
             if (!is_array($line)) fail('Invalid sale line item.');
             $variantId = int_value($line['variant_id'] ?? null);
@@ -205,6 +222,11 @@ function handle_sale_create(): never {
 
             $insItem->execute([$saleId, $variantId, $qty, $unitPrice]);
             $subtotalCents += $qty * to_cents($unitPrice);
+            $itemCount += $qty;
+        }
+
+        if (to_cents($discount) > $subtotalCents) {
+            fail('Discount cannot exceed the sale subtotal.');
         }
 
         $totalDue = from_cents(max(0, $subtotalCents - to_cents($discount)));
@@ -218,8 +240,28 @@ function handle_sale_create(): never {
             deduct_sale_inventory($pdo, $saleId, $user['employee_id'], $receiptNo, $allowOverride);
         }
 
+        record_audit(
+            $user,
+            'sale_create',
+            'sale',
+            $saleId,
+            "Recorded $status sale $receiptNo ($itemCount pcs, PHP " . number_format($totalDue, 2) . ", $method)",
+            $pdo
+        );
+
         return $saleId;
     });
+
+    if ($clientRequestId !== null) {
+        $recent = isset($_SESSION['recent_sale_tokens']) && is_array($_SESSION['recent_sale_tokens'])
+            ? $_SESSION['recent_sale_tokens']
+            : [];
+        $recent[$clientRequestId] = $result;
+        if (count($recent) > 50) {
+            $recent = array_slice($recent, -50, null, true);
+        }
+        $_SESSION['recent_sale_tokens'] = $recent;
+    }
 
     ok([
         'sale_id' => $result,
@@ -276,11 +318,13 @@ function handle_sale_status(): never {
 
         if ($prevStatus === 'completed' && $nextStatus === 'voided') {
             // Return stock for any deducted sale_items
-            $itemStmt = $pdo->prepare('SELECT sale_item_id, variant_id, qty FROM sale_item WHERE sale_id = ?');
+            $itemStmt = $pdo->prepare('SELECT sale_item_id, variant_id, qty FROM sale_item WHERE sale_id = ? ORDER BY variant_id ASC, sale_item_id ASC');
             $itemStmt->execute([$saleId]);
+            $lockVar = $pdo->prepare('SELECT variant_id FROM product_variant WHERE variant_id = ? FOR UPDATE');
             $chkDeducted = $pdo->prepare("SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE sale_item_id = ?");
             $insReturn = $pdo->prepare("INSERT INTO inventory_movement (variant_id, employee_id, sale_item_id, movement_date, movement_type, qty_change, remarks) VALUES (?, ?, ?, ?, 'return', ?, ?)");
             foreach ($itemStmt->fetchAll() as $it) {
+                $lockVar->execute([(int)$it['variant_id']]);
                 $chkDeducted->execute([(int)$it['sale_item_id']]);
                 $netMoved = (int)$chkDeducted->fetchColumn();
                 if ($netMoved < 0) {
@@ -298,6 +342,7 @@ function handle_sale_status(): never {
 
         $upd = $pdo->prepare('UPDATE sale SET sale_status = ? WHERE sale_id = ?');
         $upd->execute([$nextStatus, $saleId]);
+        record_audit($user, 'sale_status', 'sale', $saleId, "Changed $receiptNo from $prevStatus to $nextStatus", $pdo);
     });
 
     ok([

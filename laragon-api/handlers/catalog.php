@@ -195,6 +195,12 @@ function catalog_snapshot(): array {
         'category_name' => $r['category_name'],
         'description' => $r['description'],
         'photo_url' => $r['photo_url'] !== null && $r['photo_url'] !== '' ? (string)$r['photo_url'] : null,
+        'version_token' => row_version_token([
+            $r['product_code'],
+            $r['product_name'],
+            (int)$r['category_id'],
+            $r['description'],
+        ]),
     ], $prodRows);
 
     $hasVarPhotoCol = variant_has_photo_column();
@@ -225,6 +231,13 @@ function catalog_snapshot(): array {
         'photo_url' => $r['photo_url'] !== null && $r['photo_url'] !== '' ? (string)$r['photo_url'] : null,
         'stock_qty' => (int)$r['stock_qty'],
         'movement_count' => (int)$r['movement_count'],
+        'version_token' => row_version_token([
+            (int)$r['product_id'],
+            $r['sku'],
+            $r['variant_name'],
+            $r['price'] !== null ? number_format((float)$r['price'], 2, '.', '') : null,
+            (bool)$r['is_active'],
+        ]),
     ], $varRows);
 
     return [
@@ -240,7 +253,7 @@ function handle_catalog(): never {
 }
 
 function handle_product_save(): never {
-    requireUser();
+    $actor = requireOwner();
     $in = body();
     $id = isset($in['product_id']) && $in['product_id'] !== null ? int_value($in['product_id']) : null;
     $code = str_field($in, 'product_code', 15, true, 'Product code');
@@ -248,27 +261,46 @@ function handle_product_save(): never {
     $catId = int_value($in['category_id'] ?? null);
     if (!$catId || $catId < 1) fail('Select a valid category.');
     $desc = str_field($in, 'description', 255, false, 'Description');
-
-    $pdo = db();
-    $chk = $pdo->prepare('SELECT category_id FROM category WHERE category_id = ?');
-    $chk->execute([$catId]);
-    if (!$chk->fetchColumn()) fail('Selected category does not exist.');
+    $expectedVersion = str_field($in, 'expected_version', 32, false, 'Version token');
 
     try {
-        if ($id) {
-            $stmt = $pdo->prepare('UPDATE product SET product_code = ?, product_name = ?, category_id = ?, description = ? WHERE product_id = ?');
-            $stmt->execute([$code, $name, $catId, $desc, $id]);
-        } else {
-            $stmt = $pdo->prepare('INSERT INTO product (product_code, product_name, category_id, description) VALUES (?, ?, ?, ?)');
-            $stmt->execute([$code, $name, $catId, $desc]);
-            $id = (int)$pdo->lastInsertId();
-        }
+        $savedId = tx(function (PDO $pdo) use ($actor, $id, $code, $name, $catId, $desc, $expectedVersion) {
+            $chk = $pdo->prepare('SELECT category_id FROM category WHERE category_id = ?');
+            $chk->execute([$catId]);
+            if (!$chk->fetchColumn()) fail('Selected category does not exist.');
+
+            if ($id) {
+                $lock = $pdo->prepare('SELECT product_id, product_code, product_name, category_id, description FROM product WHERE product_id = ? FOR UPDATE');
+                $lock->execute([$id]);
+                $existing = $lock->fetch();
+                if (!$existing) fail('Product not found.', 404);
+                $currentVersion = row_version_token([
+                    $existing['product_code'],
+                    $existing['product_name'],
+                    (int)$existing['category_id'],
+                    $existing['description'],
+                ]);
+                if ($expectedVersion !== null && $currentVersion !== $expectedVersion) {
+                    fail('This product was modified by another user while you were editing. Refresh and reopen to avoid overwriting their changes.', 409);
+                }
+                $stmt = $pdo->prepare('UPDATE product SET product_code = ?, product_name = ?, category_id = ?, description = ? WHERE product_id = ?');
+                $stmt->execute([$code, $name, $catId, $desc, $id]);
+                record_audit($actor, 'product_update', 'product', $id, "Updated product $code ($name)", $pdo);
+                return $id;
+            } else {
+                $stmt = $pdo->prepare('INSERT INTO product (product_code, product_name, category_id, description) VALUES (?, ?, ?, ?)');
+                $stmt->execute([$code, $name, $catId, $desc]);
+                $newId = (int)$pdo->lastInsertId();
+                record_audit($actor, 'product_create', 'product', $newId, "Created product $code ($name)", $pdo);
+                return $newId;
+            }
+        });
     } catch (PDOException $e) {
         if (is_duplicate($e)) fail('Product code or product name is already in use.', 409);
         throw $e;
     }
 
-    ok(['product_id' => $id] + catalog_snapshot());
+    ok(['product_id' => $savedId] + catalog_snapshot());
 }
 
 /**
@@ -277,14 +309,14 @@ function handle_product_save(): never {
  * image file in persistent storage, and saves only the public URL in product.photo_url.
  */
 function handle_product_photo_upload(): never {
-    requireOwner();
+    $actor = requireOwner();
     require_product_photo_column();
 
     $productId = int_value($_POST['product_id'] ?? null);
     if (!$productId || $productId < 1) fail('Invalid product ID for photo upload.');
 
     $pdo = db();
-    $chk = $pdo->prepare('SELECT product_id, photo_url FROM product WHERE product_id = ? LIMIT 1');
+    $chk = $pdo->prepare('SELECT product_id, product_code, product_name, photo_url FROM product WHERE product_id = ? LIMIT 1');
     $chk->execute([$productId]);
     $existingProduct = $chk->fetch();
     if (!$existingProduct) fail('Product not found.', 404);
@@ -303,6 +335,8 @@ function handle_product_photo_upload(): never {
         delete_local_catalog_photo((string)$existingProduct['photo_url'], 'prod', $productId);
     }
 
+    record_audit($actor, 'product_photo_upload', 'product', $productId, "Uploaded photo for {$existingProduct['product_code']} ({$existingProduct['product_name']})", $pdo);
+
     ok([
         'product_id' => $productId,
         'photo_url' => $photoUrl,
@@ -311,14 +345,14 @@ function handle_product_photo_upload(): never {
 
 /** Removes a main product's photo from MySQL and deletes the local image file. */
 function handle_product_photo_delete(): never {
-    requireOwner();
+    $actor = requireOwner();
     require_product_photo_column();
 
     $productId = int_value(body()['product_id'] ?? null);
     if (!$productId || $productId < 1) fail('Invalid product ID.');
 
     $pdo = db();
-    $chk = $pdo->prepare('SELECT product_id, photo_url FROM product WHERE product_id = ? LIMIT 1');
+    $chk = $pdo->prepare('SELECT product_id, product_code, product_name, photo_url FROM product WHERE product_id = ? LIMIT 1');
     $chk->execute([$productId]);
     $existingProduct = $chk->fetch();
     if (!$existingProduct) fail('Product not found.', 404);
@@ -329,6 +363,8 @@ function handle_product_photo_delete(): never {
     if (!empty($existingProduct['photo_url'])) {
         delete_local_catalog_photo((string)$existingProduct['photo_url'], 'prod', $productId);
     }
+
+    record_audit($actor, 'product_photo_delete', 'product', $productId, "Removed photo for {$existingProduct['product_code']} ({$existingProduct['product_name']})", $pdo);
 
     ok([
         'product_id' => $productId,
@@ -342,14 +378,14 @@ function handle_product_photo_delete(): never {
  * and saves only the public URL in product_variant.photo_url.
  */
 function handle_variant_photo_upload(): never {
-    requireOwner();
+    $actor = requireOwner();
     require_variant_photo_column();
 
     $variantId = int_value($_POST['variant_id'] ?? null);
     if (!$variantId || $variantId < 1) fail('Invalid variant ID for photo upload.');
 
     $pdo = db();
-    $chk = $pdo->prepare('SELECT variant_id, photo_url FROM product_variant WHERE variant_id = ? LIMIT 1');
+    $chk = $pdo->prepare('SELECT variant_id, sku, variant_name, photo_url FROM product_variant WHERE variant_id = ? LIMIT 1');
     $chk->execute([$variantId]);
     $existingVariant = $chk->fetch();
     if (!$existingVariant) fail('Product variant not found.', 404);
@@ -368,6 +404,8 @@ function handle_variant_photo_upload(): never {
         delete_local_catalog_photo((string)$existingVariant['photo_url'], 'var', $variantId);
     }
 
+    record_audit($actor, 'variant_photo_upload', 'product_variant', $variantId, "Uploaded photo for SKU {$existingVariant['sku']} ({$existingVariant['variant_name']})", $pdo);
+
     ok([
         'variant_id' => $variantId,
         'photo_url' => $photoUrl,
@@ -376,14 +414,14 @@ function handle_variant_photo_upload(): never {
 
 /** Removes a specific variant's photo from MySQL and deletes its local image file. */
 function handle_variant_photo_delete(): never {
-    requireOwner();
+    $actor = requireOwner();
     require_variant_photo_column();
 
     $variantId = int_value(body()['variant_id'] ?? null);
     if (!$variantId || $variantId < 1) fail('Invalid variant ID.');
 
     $pdo = db();
-    $chk = $pdo->prepare('SELECT variant_id, photo_url FROM product_variant WHERE variant_id = ? LIMIT 1');
+    $chk = $pdo->prepare('SELECT variant_id, sku, variant_name, photo_url FROM product_variant WHERE variant_id = ? LIMIT 1');
     $chk->execute([$variantId]);
     $existingVariant = $chk->fetch();
     if (!$existingVariant) fail('Product variant not found.', 404);
@@ -395,6 +433,8 @@ function handle_variant_photo_delete(): never {
         delete_local_catalog_photo((string)$existingVariant['photo_url'], 'var', $variantId);
     }
 
+    record_audit($actor, 'variant_photo_delete', 'product_variant', $variantId, "Removed photo for SKU {$existingVariant['sku']} ({$existingVariant['variant_name']})", $pdo);
+
     ok([
         'variant_id' => $variantId,
         'photo_url' => null,
@@ -402,7 +442,7 @@ function handle_variant_photo_delete(): never {
 }
 
 function handle_variant_save(): never {
-    requireUser();
+    $actor = requireOwner();
     $in = body();
     $id = isset($in['variant_id']) && $in['variant_id'] !== null ? int_value($in['variant_id']) : null;
     $productId = int_value($in['product_id'] ?? null);
@@ -410,48 +450,76 @@ function handle_variant_save(): never {
     $sku = str_field($in, 'sku', 20, true, 'SKU');
     $variantName = str_field($in, 'variant_name', 100, true, 'Variant name');
     $isActive = !empty($in['is_active']) ? 1 : 0;
+    $expectedVersion = str_field($in, 'expected_version', 32, false, 'Version token');
 
     $rawPrice = $in['price'] ?? null;
     $price = ($rawPrice === null || $rawPrice === '') ? null : round((float)$rawPrice, 2);
     if ($price !== null && $price <= 0) fail('Selling price must be greater than zero.');
     if ($isActive === 1 && $price === null) fail('Active variants must have a selling price.');
 
-    $pdo = db();
     try {
-        if ($id) {
-            $stmt = $pdo->prepare('UPDATE product_variant SET product_id = ?, sku = ?, variant_name = ?, price = ?, is_active = ? WHERE variant_id = ?');
-            $stmt->execute([$productId, $sku, $variantName, $price, $isActive, $id]);
-        } else {
-            $stmt = $pdo->prepare('INSERT INTO product_variant (product_id, sku, variant_name, price, is_active) VALUES (?, ?, ?, ?, ?)');
-            $stmt->execute([$productId, $sku, $variantName, $price, $isActive]);
-            $id = (int)$pdo->lastInsertId();
-        }
+        $savedId = tx(function (PDO $pdo) use ($actor, $id, $productId, $sku, $variantName, $price, $isActive, $expectedVersion) {
+            $pChk = $pdo->prepare('SELECT product_id FROM product WHERE product_id = ?');
+            $pChk->execute([$productId]);
+            if (!$pChk->fetchColumn()) fail('Selected parent product does not exist.');
+
+            if ($id) {
+                $lock = $pdo->prepare('SELECT variant_id, product_id, sku, variant_name, price, is_active FROM product_variant WHERE variant_id = ? FOR UPDATE');
+                $lock->execute([$id]);
+                $existing = $lock->fetch();
+                if (!$existing) fail('Product variant not found.', 404);
+                $currentVersion = row_version_token([
+                    (int)$existing['product_id'],
+                    $existing['sku'],
+                    $existing['variant_name'],
+                    $existing['price'] !== null ? number_format((float)$existing['price'], 2, '.', '') : null,
+                    (bool)$existing['is_active'],
+                ]);
+                if ($expectedVersion !== null && $currentVersion !== $expectedVersion) {
+                    fail('This variant was modified by another user while you were editing. Refresh and reopen to avoid overwriting their changes.', 409);
+                }
+                $stmt = $pdo->prepare('UPDATE product_variant SET product_id = ?, sku = ?, variant_name = ?, price = ?, is_active = ? WHERE variant_id = ?');
+                $stmt->execute([$productId, $sku, $variantName, $price, $isActive, $id]);
+                record_audit($actor, 'variant_update', 'product_variant', $id, "Updated SKU $sku ($variantName)", $pdo);
+                return $id;
+            } else {
+                $stmt = $pdo->prepare('INSERT INTO product_variant (product_id, sku, variant_name, price, is_active) VALUES (?, ?, ?, ?, ?)');
+                $stmt->execute([$productId, $sku, $variantName, $price, $isActive]);
+                $newId = (int)$pdo->lastInsertId();
+                record_audit($actor, 'variant_create', 'product_variant', $newId, "Created SKU $sku ($variantName)", $pdo);
+                return $newId;
+            }
+        });
     } catch (PDOException $e) {
         if (is_duplicate($e)) fail('SKU or variant name already exists for this product.', 409);
         throw $e;
     }
 
-    ok(['variant_id' => $id] + catalog_snapshot());
+    ok(['variant_id' => $savedId] + catalog_snapshot());
 }
 
 function handle_variant_toggle(): never {
-    requireUser();
+    $actor = requireOwner();
     $in = body();
     $id = int_value($in['variant_id'] ?? null);
     if (!$id || $id < 1) fail('Invalid variant.');
     $isActive = !empty($in['is_active']) ? 1 : 0;
 
-    $pdo = db();
-    $row = $pdo->prepare('SELECT price FROM product_variant WHERE variant_id = ?');
-    $row->execute([$id]);
-    $v = $row->fetch();
-    if (!$v) fail('Product variant not found.', 404);
-    if ($isActive === 1 && $v['price'] === null) {
-        fail('Set a selling price before activating this variant.');
-    }
+    tx(function (PDO $pdo) use ($actor, $id, $isActive) {
+        $row = $pdo->prepare('SELECT variant_id, sku, variant_name, price FROM product_variant WHERE variant_id = ? FOR UPDATE');
+        $row->execute([$id]);
+        $v = $row->fetch();
+        if (!$v) fail('Product variant not found.', 404);
+        if ($isActive === 1 && $v['price'] === null) {
+            fail('Set a selling price before activating this variant.');
+        }
 
-    $stmt = $pdo->prepare('UPDATE product_variant SET is_active = ? WHERE variant_id = ?');
-    $stmt->execute([$isActive, $id]);
+        $stmt = $pdo->prepare('UPDATE product_variant SET is_active = ? WHERE variant_id = ?');
+        $stmt->execute([$isActive, $id]);
+        $verb = $isActive === 1 ? 'Activated' : 'Archived';
+        record_audit($actor, 'variant_toggle', 'product_variant', $id, "$verb SKU {$v['sku']} ({$v['variant_name']})", $pdo);
+    });
+
     ok(['variant_id' => $id] + catalog_snapshot());
 }
 
@@ -498,6 +566,10 @@ function handle_movement_create(): never {
     $type = trim((string)($in['movement_type'] ?? ''));
     if (!in_array($type, $allowedTypes, true)) fail('Choose a valid movement type.');
 
+    if (in_array($type, ['opening', 'adjustment'], true) && $user['role'] !== 'owner') {
+        fail('Only the owner can record opening balances or manual stock adjustments.', 403);
+    }
+
     $qtyChange = int_value($in['qty_change'] ?? null);
     if ($qtyChange === null || $qtyChange === 0) fail('Quantity change cannot be zero.');
 
@@ -510,19 +582,32 @@ function handle_movement_create(): never {
 
     $remarks = str_field($in, 'remarks', 255, in_array($type, ['waste', 'adjustment'], true), 'Reason / remarks');
 
-    $pdo = db();
-    $chk = $pdo->prepare('SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?');
-    $chk->execute([$variantId]);
-    $currentStock = (int)$chk->fetchColumn();
-    if ($currentStock + $qtyChange < 0) {
-        fail("Insufficient stock for this deduction. Current stock is $currentStock.");
-    }
+    $movementId = tx(function (PDO $pdo) use ($user, $variantId, $type, $qtyChange, $remarks) {
+        // Row-level lock on the variant serializes concurrent stock deductions safely.
+        $lockVar = $pdo->prepare('SELECT variant_id, sku, variant_name FROM product_variant WHERE variant_id = ? FOR UPDATE');
+        $lockVar->execute([$variantId]);
+        $variant = $lockVar->fetch();
+        if (!$variant) fail('Product variant not found.', 404);
 
-    $stmt = $pdo->prepare('INSERT INTO inventory_movement (variant_id, employee_id, sale_item_id, movement_date, movement_type, qty_change, remarks) VALUES (?, ?, NULL, ?, ?, ?, ?)');
-    $stmt->execute([$variantId, $user['employee_id'], now_sql(), $type, $qtyChange, $remarks]);
+        $chk = $pdo->prepare('SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?');
+        $chk->execute([$variantId]);
+        $currentStock = (int)$chk->fetchColumn();
+        if ($currentStock + $qtyChange < 0) {
+            fail("Insufficient stock for this deduction. Current stock is $currentStock.");
+        }
+
+        $stmt = $pdo->prepare('INSERT INTO inventory_movement (variant_id, employee_id, sale_item_id, movement_date, movement_type, qty_change, remarks) VALUES (?, ?, NULL, ?, ?, ?, ?)');
+        $stmt->execute([$variantId, $user['employee_id'], now_sql(), $type, $qtyChange, $remarks]);
+        $newId = (int)$pdo->lastInsertId();
+
+        $signed = $qtyChange > 0 ? "+$qtyChange" : (string)$qtyChange;
+        $note = $remarks ? " — $remarks" : '';
+        record_audit($user, 'inventory_movement', 'inventory_movement', $newId, ucfirst($type) . " $signed for SKU {$variant['sku']}{$note}", $pdo);
+        return $newId;
+    });
 
     ok([
-        'movement_id' => (int)$pdo->lastInsertId(),
+        'movement_id' => $movementId,
         'movements' => list_movements(),
     ] + catalog_snapshot(), 201);
 }

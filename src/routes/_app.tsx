@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Component, useEffect, useState, type ReactNode } from 'react'
 import {
   Link,
   Outlet,
@@ -7,13 +7,16 @@ import {
   useNavigate,
 } from '@tanstack/react-router'
 import {
+  AlertTriangle,
   Bell,
   ChevronDown,
+  ClipboardList,
   History,
   LayoutDashboard,
   LogOut,
   Menu,
   Plus,
+  RefreshCw,
   Settings,
   ShieldCheck,
   Truck,
@@ -90,7 +93,13 @@ function AppLayout() {
 
   return (
     <div className="flex min-h-screen bg-background">
-      <aside className="sticky top-0 hidden h-screen w-[284px] shrink-0 flex-col bg-gradient-burgundy text-sidebar-foreground lg:flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+      <aside className="sticky top-0 hidden h-screen w-[284px] shrink-0 flex-col bg-gradient-burgundy text-sidebar-foreground lg:flex print:hidden">
         <div className="px-6 pb-5 pt-7">
           <Link to="/dashboard" aria-label="SweetSync dashboard">
             <BrandLockup
@@ -121,8 +130,18 @@ function AppLayout() {
           onOpenMenu={() => setMenuOpen(true)}
           onSignOut={handleSignOut}
         />
-        <main className="flex-1 px-5 pb-32 pt-6 sm:px-7 lg:px-9 lg:pb-12">
-          {ownerOnlyBlocked ? <OwnerOnly /> : <Outlet />}
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 px-5 pb-32 pt-6 focus:outline-none sm:px-7 lg:px-9 lg:pb-12 print:p-0"
+        >
+          {ownerOnlyBlocked ? (
+            <OwnerOnly />
+          ) : (
+            <AppErrorBoundary key={location.pathname}>
+              <Outlet />
+            </AppErrorBoundary>
+          )}
         </main>
       </div>
 
@@ -281,7 +300,7 @@ function TopBar({
   const alertCount = lowStock.length + (pending.length ? 1 : 0)
 
   return (
-    <header className="sticky top-0 z-30 flex h-18 items-center gap-3.5 border-b bg-background/90 px-5 backdrop-blur sm:px-7 lg:px-9">
+    <header className="sticky top-0 z-30 flex h-18 items-center gap-3.5 border-b bg-background/90 px-5 backdrop-blur sm:px-7 lg:px-9 print:hidden">
       <button
         type="button"
         onClick={onOpenMenu}
@@ -384,9 +403,18 @@ function TopBar({
             <Settings /> Profile &amp; settings
           </DropdownMenuItem>
           {user.role === 'owner' ? (
-            <DropdownMenuItem onSelect={() => void navigate({ to: '/users' })}>
-              <Users /> Users &amp; roles
-            </DropdownMenuItem>
+            <>
+              <DropdownMenuItem
+                onSelect={() => void navigate({ to: '/users' })}
+              >
+                <Users /> Users &amp; roles
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => void navigate({ to: '/audit-log' })}
+              >
+                <ClipboardList /> Audit log
+              </DropdownMenuItem>
+            </>
           ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem
@@ -407,7 +435,7 @@ function MobileNav({ onOpenMenu }: { onOpenMenu: () => void }) {
   return (
     <nav
       aria-label="Quick"
-      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden print:hidden"
     >
       <div className="mx-auto flex max-w-md items-end justify-around px-2">
         <Link to="/dashboard" className={itemClass}>
@@ -455,4 +483,53 @@ function OwnerOnly() {
       </Button>
     </div>
   )
+}
+
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  componentDidCatch() {
+    // Error handled gracefully by fallback UI without exposing internal stack traces
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          className="mx-auto mt-16 max-w-lg rounded-xl border bg-card p-8 text-center shadow-sm"
+        >
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-warning-soft text-warning">
+            <AlertTriangle className="h-6 w-6" />
+          </span>
+          <h1 className="mt-4 text-xl font-semibold">
+            Something went wrong while displaying this page
+          </h1>
+          <p className="mt-2 text-[14px] text-muted-foreground">
+            Your database records are safe. Try reloading this view or returning
+            to the dashboard.
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <Button
+              type="button"
+              onClick={() => this.setState({ hasError: false })}
+            >
+              <RefreshCw className="h-4 w-4" /> Try again
+            </Button>
+            <Button asChild variant="outline">
+              <Link to="/dashboard">Back to dashboard</Link>
+            </Button>
+          </div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
 }

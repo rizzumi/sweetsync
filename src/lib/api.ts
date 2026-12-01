@@ -8,6 +8,7 @@
  */
 
 import type {
+  DbAuditLog,
   DbCategory,
   DbInventoryMovement,
   DbPaymentMethod,
@@ -22,6 +23,15 @@ import type {
 export const API_URL = '/api/proxy'
 
 const CSRF_HEADER_VALUE = 'SweetSync'
+
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
 
 export type ApiUser = {
   employee_id: number
@@ -69,7 +79,10 @@ async function request<T>(
   )
   const payload = await response.json().catch(() => ({}))
   if (!response.ok || payload.success === false) {
-    throw new Error(payload.message || `Request failed (${response.status})`)
+    throw new ApiError(
+      payload.message || `Request failed (${response.status})`,
+      response.status,
+    )
   }
   return payload as T
 }
@@ -92,7 +105,10 @@ async function requestForm<T>(
   )
   const payload = await response.json().catch(() => ({}))
   if (!response.ok || payload.success === false) {
-    throw new Error(payload.message || `Upload failed (${response.status})`)
+    throw new ApiError(
+      payload.message || `Upload failed (${response.status})`,
+      response.status,
+    )
   }
   return payload as T
 }
@@ -111,10 +127,17 @@ export const api = {
     password: string
     role: 'owner' | 'staff'
   }) => request<{ user: ApiUser }>('create_user', input),
+  toggleUserStatus: (employee_id: number, is_active: boolean) =>
+    request<{ user: ApiUser }>('toggle_user_status', {
+      employee_id,
+      is_active,
+    }),
   changePassword: (input: { current_password: string; new_password: string }) =>
     request<{ message: string }>('change_password', input),
   updateProfile: (input: { name: string }) =>
     request<{ user: ApiUser }>('update_profile', input),
+  auditLogs: () =>
+    request<{ audit_enabled: boolean; logs: DbAuditLog[] }>('audit_logs'),
 
   // Vendors (Suppliers)
   vendors: () => request<{ vendors: DbVendor[] }>('vendors'),
@@ -126,6 +149,7 @@ export const api = {
     email?: string | null
     address?: string | null
     date_registered?: string
+    expected_version?: string
   }) => request<{ vendor: DbVendor }>('vendor_save', input),
   deleteVendor: (vendor_id: number) =>
     request<{ vendor_id: number }>('vendor_delete', { vendor_id }),
@@ -138,6 +162,7 @@ export const api = {
     product_name: string
     category_id: number
     description?: string | null
+    expected_version?: string
   }) => request<{ product_id: number } & CatalogSnapshot>('product_save', input),
   uploadProductPhoto: (product_id: number, file: File) => {
     const formData = new FormData()
@@ -159,6 +184,7 @@ export const api = {
     variant_name: string
     price: number | null
     is_active: boolean
+    expected_version?: string
   }) => request<{ variant_id: number } & CatalogSnapshot>('variant_save', input),
   uploadVariantPhoto: (variant_id: number, file: File) => {
     const formData = new FormData()
@@ -203,6 +229,7 @@ export const api = {
     discount?: number
     reference_no?: string | null
     allow_override?: boolean
+    client_request_id?: string
   }) =>
     request<
       {

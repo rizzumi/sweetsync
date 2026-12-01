@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
   Calendar,
+  Download,
   Eye,
   Loader2,
   Mail,
@@ -41,7 +42,12 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { PageHeader, StatTile } from '@/components/sweetsync/parts'
+import {
+  PageHeader,
+  PaginationBar,
+  StatTile,
+} from '@/components/sweetsync/parts'
+import { downloadCsv } from '@/lib/csv'
 import type { DbVendor } from '@/lib/fixtures'
 import { formatDate, initials } from '@/lib/format'
 import { useSweetSync } from '@/lib/store'
@@ -52,11 +58,13 @@ export const Route = createFileRoute('/_app/customers')({
 })
 
 type ContactFilter = 'all' | 'with_phone' | 'with_email'
+const VENDORS_PAGE_SIZE = 10
 
 function VendorsPage() {
   const { vendors, user, saveVendor, deleteVendor } = useSweetSync()
   const [query, setQuery] = useState('')
   const [contactFilter, setContactFilter] = useState<ContactFilter>('all')
+  const [page, setPage] = useState(1)
 
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<DbVendor | null>(null)
@@ -84,6 +92,29 @@ function VendorsPage() {
 
   const withPhone = vendors.filter((v) => Boolean(v.phone)).length
   const withEmail = vendors.filter((v) => Boolean(v.email)).length
+  const pageCount = Math.max(1, Math.ceil(filtered.length / VENDORS_PAGE_SIZE))
+  const safePage = Math.min(page, pageCount)
+  const visibleVendors = filtered.slice(
+    (safePage - 1) * VENDORS_PAGE_SIZE,
+    safePage * VENDORS_PAGE_SIZE,
+  )
+
+  const exportVendorsCsv = () => {
+    downloadCsv(
+      `sweetsync-vendors-${new Date().toISOString().slice(0, 10)}.csv`,
+      ['Vendor ID', 'First Name', 'Last Name / Company', 'Phone', 'Email', 'Address', 'Date Registered'],
+      filtered.map((v) => [
+        v.vendor_id,
+        v.first_name,
+        v.last_name,
+        v.phone ?? '',
+        v.email ?? '',
+        v.address ?? '',
+        v.date_registered,
+      ]),
+    )
+    toast.success(`Exported ${filtered.length} suppliers to CSV.`)
+  }
 
   const openAdd = () => {
     setEditing(null)
@@ -120,9 +151,20 @@ function VendorsPage() {
         title="Vendor Management"
         description="Directory of approved ingredient, packaging, and raw-material suppliers for Aying's Homemade Pastillas."
         actions={
-          <Button onClick={openAdd}>
-            <Plus /> Add New Vendor
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              onClick={exportVendorsCsv}
+              disabled={filtered.length === 0}
+            >
+              <Download className="h-4 w-4" /> Export CSV
+            </Button>
+            {isOwner ? (
+              <Button onClick={openAdd}>
+                <Plus /> Add New Vendor
+              </Button>
+            ) : null}
+          </>
         }
       />
 
@@ -155,7 +197,10 @@ function VendorsPage() {
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                setPage(1)
+              }}
               placeholder="Search supplier name, phone, email or address…"
               aria-label="Search vendors"
               className="pl-10"
@@ -164,7 +209,10 @@ function VendorsPage() {
           <div className="flex items-center gap-2.5">
             <Select
               value={contactFilter}
-              onValueChange={(val) => setContactFilter(val as ContactFilter)}
+              onValueChange={(val) => {
+                setContactFilter(val as ContactFilter)
+                setPage(1)
+              }}
             >
               <SelectTrigger className="h-10.5 w-48" aria-label="Filter vendors">
                 <SelectValue />
@@ -182,6 +230,7 @@ function VendorsPage() {
                 onClick={() => {
                   setQuery('')
                   setContactFilter('all')
+                  setPage(1)
                 }}
               >
                 Clear
@@ -203,7 +252,7 @@ function VendorsPage() {
                 ? 'Add your milk, sugar, wrapper, and jar suppliers to keep their contact details and registration dates on hand.'
                 : 'Try clearing the search query or contact filter.'}
             </p>
-            {vendors.length === 0 ? (
+            {vendors.length === 0 && isOwner ? (
               <Button onClick={openAdd} className="mt-5">
                 <Plus /> Add First Supplier Vendor
               </Button>
@@ -224,7 +273,7 @@ function VendorsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.map((vendor) => {
+              {visibleVendors.map((vendor) => {
                 const fullName = `${vendor.first_name} ${vendor.last_name}`
                 return (
                   <TableRow key={vendor.vendor_id}>
@@ -281,24 +330,26 @@ function VendorsPage() {
                         >
                           <Eye className="h-4 w-4" />
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Edit ${fullName}`}
-                          onClick={() => openEdit(vendor)}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
                         {isOwner ? (
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`Delete ${fullName}`}
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => setDeleting(vendor)}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Edit ${fullName}`}
+                              onClick={() => openEdit(vendor)}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Delete ${fullName}`}
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => setDeleting(vendor)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </>
                         ) : null}
                       </div>
                     </TableCell>
@@ -308,6 +359,14 @@ function VendorsPage() {
             </TableBody>
           </Table>
         )}
+        <PaginationBar
+          page={safePage}
+          pageCount={pageCount}
+          totalItems={filtered.length}
+          pageSize={VENDORS_PAGE_SIZE}
+          itemLabel="suppliers"
+          onPageChange={setPage}
+        />
       </div>
 
       <VendorFormDialog
@@ -326,6 +385,7 @@ function VendorsPage() {
 
       <VendorProfileDialog
         vendor={viewing}
+        isOwner={isOwner}
         onClose={() => setViewing(null)}
         onEdit={(v) => {
           setViewing(null)
@@ -391,6 +451,7 @@ function VendorFormDialog({
     email?: string | null
     address?: string | null
     date_registered?: string
+    expected_version?: string
   }) => Promise<void>
 }) {
   return (
@@ -433,6 +494,7 @@ function VendorFormBody({
     email?: string | null
     address?: string | null
     date_registered?: string
+    expected_version?: string
   }) => Promise<void>
 }) {
   const [firstName, setFirstName] = useState(vendor?.first_name ?? '')
@@ -445,14 +507,21 @@ function VendorFormBody({
   )
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const submittingRef = useRef(false)
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (submittingRef.current) return
     setError(null)
     if (!firstName.trim() || !lastName.trim()) {
       setError('Both first name and last name are required.')
       return
     }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Enter a valid email address.')
+      return
+    }
+    submittingRef.current = true
     setSaving(true)
     try {
       await onSave({
@@ -463,11 +532,13 @@ function VendorFormBody({
         email: email.trim() || null,
         address: address.trim() || null,
         date_registered: dateRegistered,
+        expected_version: vendor?.version_token,
       })
       onOpenChange(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save vendor.')
     } finally {
+      submittingRef.current = false
       setSaving(false)
     }
   }
@@ -573,10 +644,12 @@ function VendorFormBody({
 
 function VendorProfileDialog({
   vendor,
+  isOwner,
   onClose,
   onEdit,
 }: {
   vendor: DbVendor | null
+  isOwner: boolean
   onClose: () => void
   onEdit: (vendor: DbVendor) => void
 }) {
@@ -643,9 +716,11 @@ function VendorProfileDialog({
           <Button variant="outline" onClick={onClose}>
             Close
           </Button>
-          <Button onClick={() => onEdit(vendor)}>
-            <Pencil /> Edit vendor
-          </Button>
+          {isOwner ? (
+            <Button onClick={() => onEdit(vendor)}>
+              <Pencil /> Edit vendor
+            </Button>
+          ) : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

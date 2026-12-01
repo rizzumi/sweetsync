@@ -1,8 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { Loader2, Plus, ShieldCheck, UserRound } from 'lucide-react'
+import {
+  Loader2,
+  Plus,
+  ShieldCheck,
+  UserCheck,
+  UserRound,
+  UserX,
+} from 'lucide-react'
+import { toast } from 'sonner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -33,6 +49,9 @@ function UsersPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<'owner' | 'staff'>('staff')
+  const [toggleTarget, setToggleTarget] = useState<ApiUser | null>(null)
+  const [toggleBusy, setToggleBusy] = useState(false)
+  const submittingRef = useRef(false)
 
   useEffect(() => {
     let active = true
@@ -58,8 +77,22 @@ function UsersPage() {
 
   const onCreate = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (submittingRef.current) return
     setError(null)
     setSuccess(null)
+    if (!name.trim()) {
+      setError('Full name is required.')
+      return
+    }
+    if (username.trim().length < 3) {
+      setError('Username must be at least 3 characters.')
+      return
+    }
+    if (password.length < 8) {
+      setError('Temporary password must be at least 8 characters.')
+      return
+    }
+    submittingRef.current = true
     setSaving(true)
     try {
       await api.createUser({
@@ -73,6 +106,7 @@ function UsersPage() {
       setPassword('')
       setRole('staff')
       setSuccess('Employee account created successfully.')
+      toast.success('Employee account created.')
       const refreshed = await api.users()
       setUsers(refreshed.users)
     } catch (err) {
@@ -80,7 +114,31 @@ function UsersPage() {
         err instanceof Error ? err.message : 'Unable to create account.',
       )
     } finally {
+      submittingRef.current = false
       setSaving(false)
+    }
+  }
+
+  const confirmToggleStatus = async () => {
+    if (!toggleTarget) return
+    setToggleBusy(true)
+    try {
+      const nextActive = !toggleTarget.is_active
+      await api.toggleUserStatus(toggleTarget.employee_id, nextActive)
+      toast.success(
+        `${toggleTarget.name} ${nextActive ? 'reactivated' : 'deactivated'}.`,
+      )
+      setToggleTarget(null)
+      const refreshed = await api.users()
+      setUsers(refreshed.users)
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update employee account status.',
+      )
+    } finally {
+      setToggleBusy(false)
     }
   }
 
@@ -124,9 +182,35 @@ function UsersPage() {
                   {account.role === 'owner' ? 'Owner / Admin' : 'Staff'}
                 </span>
                 <span
-                  title={account.is_active ? 'Active' : 'Inactive'}
-                  className={`h-3 w-3 rounded-full ${account.is_active ? 'bg-emerald-500' : 'bg-muted'}`}
-                />
+                  className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+                    account.is_active
+                      ? 'bg-success-soft text-success'
+                      : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {account.is_active ? 'Active' : 'Inactive'}
+                </span>
+                {user?.role === 'owner' &&
+                account.employee_id !== user.employeeId ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setToggleTarget(account)}
+                  >
+                    {account.is_active ? (
+                      <>
+                        <UserX className="h-3.5 w-3.5 text-destructive" />
+                        Deactivate
+                      </>
+                    ) : (
+                      <>
+                        <UserCheck className="h-3.5 w-3.5 text-success" />
+                        Reactivate
+                      </>
+                    )}
+                  </Button>
+                ) : null}
               </article>
             ))
           )}
@@ -235,6 +319,59 @@ function UsersPage() {
           </form>
         </section>
       </div>
+
+      <Dialog
+        open={Boolean(toggleTarget)}
+        onOpenChange={(open) => !open && !toggleBusy && setToggleTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {toggleTarget?.is_active
+                ? 'Deactivate employee account?'
+                : 'Reactivate employee account?'}
+            </DialogTitle>
+            <DialogDescription>
+              {toggleTarget?.is_active ? (
+                <>
+                  Deactivating{' '}
+                  <span className="font-semibold text-foreground">
+                    {toggleTarget.name} (@{toggleTarget.username})
+                  </span>{' '}
+                  blocks them from signing in while preserving all historical
+                  sales, inventory movements, and audit logs linked to their
+                  account.
+                </>
+              ) : (
+                <>
+                  Reactivating{' '}
+                  <span className="font-semibold text-foreground">
+                    {toggleTarget?.name} (@{toggleTarget?.username})
+                  </span>{' '}
+                  restores their ability to sign in with their assigned role.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={toggleBusy}
+              onClick={() => setToggleTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant={toggleTarget?.is_active ? 'destructive' : 'default'}
+              disabled={toggleBusy}
+              onClick={() => void confirmToggleStatus()}
+            >
+              {toggleBusy ? <Loader2 className="animate-spin" /> : null}
+              {toggleTarget?.is_active ? 'Deactivate account' : 'Reactivate'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

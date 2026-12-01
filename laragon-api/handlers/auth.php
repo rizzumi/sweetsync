@@ -18,10 +18,16 @@ function handle_login(): never {
     }
     session_regenerate_id(true);
     $_SESSION['employee_id'] = (int)$row['employee_id'];
-    ok(['user' => currentUser()]);
+    $user = currentUser();
+    record_audit($user, 'login', 'employee', $user['employee_id'] ?? null, 'Signed in to SweetSync');
+    ok(['user' => $user]);
 }
 
 function handle_logout(): never {
+    $user = currentUser();
+    if ($user) {
+        record_audit($user, 'logout', 'employee', $user['employee_id'], 'Signed out of SweetSync');
+    }
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $p = session_get_cookie_params();
@@ -45,7 +51,7 @@ function handle_users(): never {
 }
 
 function handle_create_user(): never {
-    requireOwner();
+    $actor = requireOwner();
     $input = body();
     $name = trim((string)($input['name'] ?? ''));
     $username = trim((string)($input['username'] ?? ''));
@@ -63,11 +69,37 @@ function handle_create_user(): never {
     try {
         $q = db()->prepare('INSERT INTO employee (role_id, full_name, username, password_hash, is_active) VALUES (?, ?, ?, ?, 1)');
         $q->execute([$roleId, $name, $username, password_hash($password, PASSWORD_DEFAULT)]);
+        $newId = (int)db()->lastInsertId();
     } catch (PDOException $e) {
         if (is_duplicate($e)) fail('That username is already in use.', 409);
         throw $e;
     }
-    ok(['user' => ['employee_id' => (int)db()->lastInsertId(), 'name' => $name, 'username' => $username, 'role' => $role, 'is_active' => true]], 201);
+    record_audit($actor, 'user_create', 'employee', $newId, "Created $roleName account @$username ($name)");
+    ok(['user' => ['employee_id' => $newId, 'name' => $name, 'username' => $username, 'role' => $role, 'is_active' => true]], 201);
+}
+
+/** Owner/Admin activates or deactivates another employee account (cannot deactivate self). */
+function handle_toggle_user_status(): never {
+    $actor = requireOwner();
+    $in = body();
+    $targetId = int_value($in['employee_id'] ?? null);
+    if (!$targetId || $targetId < 1) fail('Invalid employee account.');
+    $isActive = !empty($in['is_active']) ? 1 : 0;
+    if ($targetId === $actor['employee_id'] && $isActive === 0) {
+        fail('You cannot deactivate your own currently signed-in account.', 409);
+    }
+
+    $pdo = db();
+    $chk = $pdo->prepare('SELECT employee_id, full_name, username FROM employee WHERE employee_id = ? LIMIT 1');
+    $chk->execute([$targetId]);
+    $target = $chk->fetch();
+    if (!$target) fail('Employee account not found.', 404);
+
+    $upd = $pdo->prepare('UPDATE employee SET is_active = ? WHERE employee_id = ?');
+    $upd->execute([$isActive, $targetId]);
+    $verb = $isActive === 1 ? 'Activated' : 'Deactivated';
+    record_audit($actor, 'user_status', 'employee', $targetId, "$verb account @{$target['username']} ({$target['full_name']})");
+    ok(['employee_id' => $targetId, 'is_active' => (bool)$isActive]);
 }
 
 /** Signed-in employee changes their own password. Requires the current password. */
@@ -90,6 +122,7 @@ function handle_change_password(): never {
     $update = db()->prepare('UPDATE employee SET password_hash = ? WHERE employee_id = ?');
     $update->execute([password_hash($next, PASSWORD_DEFAULT), $user['employee_id']]);
     session_regenerate_id(true);
+    record_audit($user, 'password_change', 'employee', $user['employee_id'], 'Updated own account password');
     ok(['message' => 'Password updated.']);
 }
 
@@ -99,5 +132,7 @@ function handle_update_profile(): never {
     $name = str_field(body(), 'name', 100, true, 'Full name');
     $update = db()->prepare('UPDATE employee SET full_name = ? WHERE employee_id = ?');
     $update->execute([$name, $user['employee_id']]);
-    ok(['user' => currentUser()]);
+    $updated = currentUser();
+    record_audit($updated, 'profile_update', 'employee', $user['employee_id'], "Updated display name to $name");
+    ok(['user' => $updated]);
 }

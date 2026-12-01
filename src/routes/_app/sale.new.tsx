@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
   Banknote,
@@ -52,6 +52,13 @@ const PAYMENT_OPTIONS: {
   { value: 'card', label: 'Card', icon: CreditCard },
 ]
 
+function makeSaleRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `sale-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 function NewSalePage() {
   const {
     categories,
@@ -75,6 +82,8 @@ function NewSalePage() {
   const [override, setOverride] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [receipt, setReceipt] = useState<DbSale | null>(null)
+  const submittingRef = useRef(false)
+  const requestIdRef = useRef<string>(makeSaleRequestId())
 
   const isOwner = user?.role === 'owner'
 
@@ -153,9 +162,11 @@ function NewSalePage() {
     setDiscountInput('')
     setCashReceived('')
     setReferenceNo('')
+    requestIdRef.current = makeSaleRequestId()
   }
 
   const submit = async () => {
+    if (submittingRef.current) return
     if (!lines.length) {
       toast.error('Add at least one product variant to the order.')
       return
@@ -169,6 +180,7 @@ function NewSalePage() {
       toast.error('Cash received is less than the total due.')
       return
     }
+    submittingRef.current = true
     setSubmitting(true)
     try {
       const created = await recordSale({
@@ -184,6 +196,7 @@ function NewSalePage() {
           paymentMethod === 'cash' && cashReceived ? cash : undefined,
         reference_no: referenceNo.trim() || undefined,
         allow_override: override && isOwner,
+        client_request_id: requestIdRef.current,
       })
       toast.success(`Sale recorded · ${created.receipt_no}`, {
         description:
@@ -196,6 +209,7 @@ function NewSalePage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to record sale.')
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }

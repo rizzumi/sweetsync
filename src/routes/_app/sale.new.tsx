@@ -6,6 +6,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   CreditCard,
   ExternalLink,
@@ -112,6 +113,7 @@ function NewSalePage() {
     xenditKeyConfigured,
     xenditTableReady,
     categories,
+    products,
     variants,
     user,
     settings,
@@ -125,6 +127,7 @@ function NewSalePage() {
   const [query, setQuery] = useState('')
   const [categoryId, setCategoryId] = useState<number | 'all'>('all')
   const [cart, setCart] = useState<Record<number, number>>({})
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
   const [paymentMethod, setPaymentMethod] = useState<DbPaymentMethod>('cash')
   const [manualFallback, setManualFallback] = useState(false)
   const [saleStatus, setSaleStatus] =
@@ -252,6 +255,63 @@ function NewSalePage() {
     override,
   ])
 
+  const isSearching = query.trim() !== ''
+
+  /** Groups the filtered variants under their parent product (from MySQL). */
+  const productGroups = useMemo(() => {
+    const byProduct = new Map<number, typeof visibleVariants>()
+    for (const v of visibleVariants) {
+      const list = byProduct.get(v.product_id)
+      if (list) list.push(v)
+      else byProduct.set(v.product_id, [v])
+    }
+    const groups = Array.from(byProduct.entries()).map(
+      ([productId, groupVariants]) => {
+        const first = groupVariants[0]
+        const product = products.find((p) => p.product_id === productId)
+        const prices = groupVariants.map((v) => v.price ?? 0)
+        const sortedVariants = [...groupVariants].sort((a, b) =>
+          a.sku.localeCompare(b.sku),
+        )
+        return {
+          productId,
+          productCode: product?.product_code ?? first.product_code,
+          productName: product?.product_name ?? first.product_name,
+          categoryId: product?.category_id ?? first.category_id,
+          categoryName: product?.category_name ?? first.category_name,
+          photoUrl:
+            product?.photo_url ??
+            productPhotos[productId] ??
+            groupVariants.find((v) => v.photo_url)?.photo_url ??
+            null,
+          variants: sortedVariants,
+          minPrice: Math.min(...prices),
+          maxPrice: Math.max(...prices),
+          totalStock: groupVariants.reduce(
+            (sum, v) => sum + Math.max(0, v.stock_qty),
+            0,
+          ),
+          inCartQty: groupVariants.reduce(
+            (sum, v) => sum + (cart[v.variant_id] ?? 0),
+            0,
+          ),
+        }
+      },
+    )
+    return groups.sort((a, b) =>
+      a.productCode.localeCompare(b.productCode, undefined, { numeric: true }),
+    )
+  }, [visibleVariants, products, productPhotos, cart])
+
+  const toggleGroup = (productId: number) => {
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (next.has(productId)) next.delete(productId)
+      else next.add(productId)
+      return next
+    })
+  }
+
   const lines = useMemo(
     () =>
       Object.entries(cart)
@@ -295,6 +355,22 @@ function NewSalePage() {
       else next[variantId] = qty
       return next
     })
+  }
+
+  /** Typed quantity input: clamps to available stock instead of rejecting. */
+  const setQuantityClamped = (variantId: number, raw: string) => {
+    const variant = variants.find((v) => v.variant_id === variantId)
+    if (!variant) return
+    const parsed = Math.floor(Number(raw))
+    if (!Number.isFinite(parsed) || parsed < 0) return
+    const limit =
+      override && isOwner ? parsed : Math.max(0, variant.stock_qty)
+    if (parsed > limit) {
+      toast.warning(
+        `Only ${variant.stock_qty} unit(s) of ${variant.product_name} (${variant.variant_name}) on hand.`,
+      )
+    }
+    setQuantity(variantId, Math.min(parsed, limit))
   }
 
   const resetOrder = () => {
@@ -643,76 +719,242 @@ function NewSalePage() {
             </div>
           </div>
 
-          {visibleVariants.length === 0 ? (
+          {productGroups.length === 0 ? (
             <div className="mt-6 rounded-xl border border-dashed bg-card p-10 text-center sm:p-12">
               <p className="text-[15.5px] font-semibold">
-                No product variants match that search.
+                No products or variants match that search.
               </p>
               <p className="mt-1 text-[13.5px] text-muted-foreground">
-                Try another search term or restock items in Inventory.
+                Try another product name, variant, or SKU, or restock items in
+                Inventory.
               </p>
             </div>
           ) : (
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 xl:grid-cols-4">
-              {visibleVariants.map((variant) => {
-                const inCart = cart[variant.variant_id] ?? 0
-                const soldOut =
-                  variant.stock_qty <= 0 && !(override && isOwner)
-                const threshold = getVariantThreshold(variant.variant_id)
-                return (
-                  <button
-                    key={variant.variant_id}
-                    type="button"
-                    disabled={soldOut}
-                    onClick={() => setQuantity(variant.variant_id, inCart + 1)}
-                    className={cn(
-                      'group relative flex min-w-0 flex-col rounded-xl border bg-card p-3 text-left transition-all hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-md focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none sm:p-4',
-                      inCart && 'border-primary ring-2 ring-primary/40',
-                      soldOut &&
-                        'cursor-not-allowed opacity-60 hover:translate-y-0 hover:shadow-none',
-                    )}
-                  >
-                    {inCart ? (
-                      <span className="absolute right-2 top-2 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-[12px] font-bold text-primary-foreground shadow sm:right-2.5 sm:top-2.5 sm:h-7 sm:min-w-7 sm:px-2 sm:text-[12.5px]">
-                        {inCart}
-                      </span>
-                    ) : null}
-                    <ProductSwatch
-                      name={variant.variant_name}
-                      categoryId={variant.category_id}
-                      productId={variant.variant_id}
-                      photoUrl={
-                        variant.photo_url ??
-                        productPhotos[variant.product_id] ??
-                        null
+            <>
+              <div className="mt-3 flex items-center justify-between gap-2 text-[12.5px] text-muted-foreground">
+                <span>
+                  {productGroups.length} product
+                  {productGroups.length === 1 ? '' : 's'} ·{' '}
+                  {visibleVariants.length} variant
+                  {visibleVariants.length === 1 ? '' : 's'}
+                </span>
+                {!isSearching ? (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpanded(
+                          new Set(productGroups.map((g) => g.productId)),
+                        )
                       }
-                      className="h-16 w-full rounded-lg text-[18px] sm:h-20 sm:text-[20px]"
-                    />
-                    <p className="mt-2.5 line-clamp-1 text-[14px] font-bold leading-snug sm:mt-3 sm:text-[15px]">
-                      {variant.product_name}
-                    </p>
-                    <p className="mt-0.5 line-clamp-1 text-[12px] font-medium text-muted-foreground sm:text-[13px]">
-                      {variant.variant_name}
-                    </p>
-                    <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/80 sm:text-[11.5px]">
-                      {variant.sku}
-                    </p>
-                    <div className="mt-auto flex items-end justify-between gap-2 pt-2.5 sm:pt-3">
-                      <p className="tabular text-[15px] font-bold text-primary-deep sm:text-[16px]">
-                        {formatPeso(variant.price ?? 0)}
-                      </p>
+                      className="font-semibold hover:text-foreground"
+                    >
+                      Expand all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExpanded(new Set())}
+                      className="font-semibold hover:text-foreground"
+                    >
+                      Collapse all
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-1 items-start gap-3 sm:gap-4 2xl:grid-cols-2">
+                {productGroups.map((group) => {
+                  const isOpen = isSearching || expanded.has(group.productId)
+                  const panelId = `pos-product-${group.productId}`
+                  return (
+                    <div
+                      key={group.productId}
+                      className={cn(
+                        'min-w-0 overflow-hidden rounded-xl border bg-card shadow-[0_1px_0_hsl(31_42%_88%)] transition-shadow',
+                        isOpen && 'shadow-md',
+                        group.inCartQty > 0 && 'border-primary/50',
+                      )}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        aria-controls={panelId}
+                        onClick={() => toggleGroup(group.productId)}
+                        className="flex w-full min-w-0 items-center gap-3 p-3.5 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring sm:p-4"
+                      >
+                        <ProductSwatch
+                          name={group.productName}
+                          categoryId={group.categoryId}
+                          productId={group.productId}
+                          photoUrl={group.photoUrl}
+                          className="h-12 w-12 sm:h-14 sm:w-14"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-gold-deep">
+                              {group.productCode}
+                            </span>
+                            <span className="truncate text-[10.5px] font-semibold uppercase tracking-[0.12em] text-gold-deep">
+                              {group.categoryName}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-[15px] font-bold leading-snug sm:text-[16px]">
+                            {group.productName}
+                          </p>
+                          <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
+                            {group.variants.length} variant
+                            {group.variants.length === 1 ? '' : 's'} ·{' '}
+                            {group.minPrice === group.maxPrice
+                              ? formatPeso(group.minPrice)
+                              : `${formatPeso(group.minPrice)} – ${formatPeso(group.maxPrice)}`}{' '}
+                            · {group.totalStock} in stock
+                          </p>
+                        </div>
+                        {group.inCartQty > 0 ? (
+                          <span className="shrink-0 rounded-full bg-primary px-2 py-0.5 text-[11.5px] font-bold text-primary-foreground">
+                            {group.inCartQty} in order
+                          </span>
+                        ) : null}
+                        <ChevronDown
+                          className={cn(
+                            'h-5 w-5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
+                            isOpen && 'rotate-180',
+                          )}
+                        />
+                      </button>
+
+                      {isOpen ? (
+                        <ul
+                          id={panelId}
+                          className="mx-3 mb-3 divide-y rounded-lg border bg-background/60 sm:mx-4 sm:mb-4"
+                        >
+                          {group.variants.map((variant) => {
+                            const inCart = cart[variant.variant_id] ?? 0
+                            const canOverride = override && isOwner
+                            const soldOut =
+                              variant.stock_qty <= 0 && !canOverride
+                            const atLimit =
+                              !canOverride && inCart >= variant.stock_qty
+                            const threshold = getVariantThreshold(
+                              variant.variant_id,
+                            )
+                            return (
+                              <li
+                                key={variant.variant_id}
+                                className={cn(
+                                  'flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:flex-nowrap',
+                                  inCart > 0 && 'bg-primary-soft/40',
+                                  soldOut && 'opacity-65',
+                                )}
+                              >
+                                <ProductSwatch
+                                  name={variant.variant_name}
+                                  categoryId={variant.category_id}
+                                  productId={variant.variant_id}
+                                  photoUrl={
+                                    variant.photo_url ?? group.photoUrl ?? null
+                                  }
+                                  className="h-10 w-10 rounded-lg text-[12px]"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-[13.5px] font-semibold sm:text-[14px]">
+                                    {variant.variant_name}
+                                  </p>
+                                  <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                                    <span className="font-mono text-[11px] text-muted-foreground">
+                                      {variant.sku}
+                                    </span>
+                                    <span className="tabular text-[13px] font-bold text-primary-deep">
+                                      {formatPeso(variant.price ?? 0)}
+                                    </span>
+                                    <StockPill
+                                      stockQty={variant.stock_qty}
+                                      threshold={threshold}
+                                      movementCount={variant.movement_count}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="ml-auto flex shrink-0 items-center gap-2">
+                                  {inCart > 0 ? (
+                                    <div className="flex items-center rounded-lg border bg-card">
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove one ${variant.product_name} ${variant.variant_name}`}
+                                        onClick={() =>
+                                          setQuantity(
+                                            variant.variant_id,
+                                            inCart - 1,
+                                          )
+                                        }
+                                        className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground"
+                                      >
+                                        {inCart === 1 ? (
+                                          <Trash2 className="h-4 w-4 text-destructive" />
+                                        ) : (
+                                          <Minus className="h-4 w-4" />
+                                        )}
+                                      </button>
+                                      <input
+                                        type="number"
+                                        inputMode="numeric"
+                                        min={0}
+                                        max={
+                                          canOverride
+                                            ? undefined
+                                            : Math.max(0, variant.stock_qty)
+                                        }
+                                        value={inCart}
+                                        onChange={(event) =>
+                                          setQuantityClamped(
+                                            variant.variant_id,
+                                            event.target.value,
+                                          )
+                                        }
+                                        aria-label={`Quantity of ${variant.product_name} ${variant.variant_name}`}
+                                        className="tabular h-8 w-11 border-x bg-transparent text-center text-[13.5px] font-bold outline-none [appearance:textfield] focus-visible:bg-muted/50 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        aria-label={`Add one ${variant.product_name} ${variant.variant_name}`}
+                                        disabled={atLimit}
+                                        onClick={() =>
+                                          setQuantity(
+                                            variant.variant_id,
+                                            inCart + 1,
+                                          )
+                                        }
+                                        className="flex h-8 w-8 items-center justify-center text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                                      >
+                                        <Plus className="h-4 w-4" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={soldOut}
+                                      onClick={() =>
+                                        setQuantity(variant.variant_id, 1)
+                                      }
+                                      className="h-8 border-primary/40 text-primary-deep hover:bg-primary-soft"
+                                    >
+                                      <Plus className="h-4 w-4" />
+                                      {soldOut ? 'Sold out' : 'Add'}
+                                    </Button>
+                                  )}
+                                </div>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      ) : null}
                     </div>
-                    <div className="mt-1.5 max-w-full overflow-hidden sm:mt-2">
-                      <StockPill
-                        stockQty={variant.stock_qty}
-                        threshold={threshold}
-                        movementCount={variant.movement_count}
-                      />
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
+                  )
+                })}
+              </div>
+            </>
           )}
         </section>
 
@@ -756,7 +998,7 @@ function NewSalePage() {
                 {lines.map(({ variant, qty, unitPrice }) => (
                   <li
                     key={variant.variant_id}
-                    className="flex flex-wrap items-center gap-2.5 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-3.5 sm:py-3"
+                    className="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 py-2.5 sm:gap-x-3 sm:px-3.5 sm:py-3"
                   >
                     <ProductSwatch
                       name={variant.variant_name}
@@ -774,10 +1016,13 @@ function NewSalePage() {
                         {variant.product_name}
                       </p>
                       <p className="truncate text-[12px] text-muted-foreground sm:text-[12.5px]">
-                        {variant.variant_name} · {formatPeso(unitPrice)}
+                        {variant.variant_name}
+                      </p>
+                      <p className="tabular truncate text-[11.5px] text-muted-foreground">
+                        {qty} × {formatPeso(unitPrice)}
                       </p>
                     </div>
-                    <div className="ml-auto flex items-center gap-2 sm:ml-0 sm:gap-3">
+                    <div className="flex w-full items-center justify-end gap-2 sm:gap-3">
                       <div className="flex items-center rounded-lg border">
                         <button
                           type="button"
@@ -807,9 +1052,18 @@ function NewSalePage() {
                           <Plus className="h-4 w-4" />
                         </button>
                       </div>
-                      <p className="tabular min-w-[68px] text-right text-[13.5px] font-bold sm:w-[82px] sm:text-[14px]">
+                      <p className="tabular min-w-[72px] text-right text-[13.5px] font-bold sm:text-[14px]">
                         {formatPeso(unitPrice * qty)}
                       </p>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${variant.product_name} ${variant.variant_name} from order`}
+                        title="Remove from order"
+                        onClick={() => setQuantity(variant.variant_id, 0)}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
                     </div>
                   </li>
                 ))}

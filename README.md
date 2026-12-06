@@ -1,6 +1,6 @@
 # SweetSync · Aying's Homemade Pastillas
 
-SweetSync is the sales, inventory, and business management system for **Aying's Homemade Pastillas**, a family pastillas business in Cabiao, Nueva Ecija (est. 1995).
+SweetSync is the sales, inventory, and business management system for **Aying's Homemade Pastillas**, a family pastillas business in Cabiao, Nueva Ecija and Santa Ana, Pampanga, Philippines (est. 1995).
 
 ## Local Development with Laragon + PHP API
 

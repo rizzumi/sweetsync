@@ -28,18 +28,36 @@ function ReceiptSheet({
   sale: DbSale
   settings: BusinessSettings
 }) {
+  const branchLocation = sale.branch_address || settings.location
+  const branchLabel =
+    sale.branch_name ??
+    (sale.is_test_data ? 'Unassigned (Legacy Test)' : null)
+
   return (
     <div className="receipt font-mono text-[13px] leading-snug text-foreground">
       <div className="flex flex-col items-center text-center font-sans">
         <LogoMark className="h-14 w-14" logoUrl={settings.logoUrl} />
         <p className="mt-2.5 text-[16px] font-bold">{settings.name}</p>
-        <p className="text-[12px] text-muted-foreground">{settings.location}</p>
+        {sale.branch_name ? (
+          <p className="text-[12.5px] font-semibold text-foreground">
+            {sale.branch_name}
+          </p>
+        ) : null}
+        <p className="text-[12px] text-muted-foreground">{branchLocation}</p>
         {settings.phone ? (
           <p className="text-[11.5px] text-muted-foreground">
             {settings.phone}
           </p>
         ) : null}
       </div>
+
+      {sale.is_test_data ? (
+        <div className="mt-3 rounded border border-dashed border-warning/60 bg-warning-soft/50 px-2.5 py-1.5 text-center font-sans text-[10.5px] font-semibold uppercase tracking-wide text-warning">
+          {sale.branch_id == null
+            ? 'Archived Test Record · Excluded From Live Reports'
+            : 'Test Mode Record · Excluded From Live Reports'}
+        </div>
+      ) : null}
 
       <div className="my-3.5 border-t border-dashed" />
 
@@ -56,6 +74,14 @@ function ReceiptSheet({
             {formatDateTime(sale.sale_date)}
           </span>
         </p>
+        {branchLabel ? (
+          <p className="flex justify-between gap-2">
+            <span>Branch</span>
+            <span className="text-right font-medium text-foreground">
+              {branchLabel}
+            </span>
+          </p>
+        ) : null}
         <p className="flex justify-between gap-2">
           <span>Transaction</span>
           <span className="text-foreground">Walk-in counter</span>

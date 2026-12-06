@@ -9,6 +9,7 @@
 
 import type {
   DbAuditLog,
+  DbBranch,
   DbCategory,
   DbInventoryMovement,
   DbPaymentMethod,
@@ -25,6 +26,8 @@ export const API_URL = '/api/proxy'
 
 const CSRF_HEADER_VALUE = 'SweetSync'
 
+export type BranchFilter = 'all' | number
+
 export class ApiError extends Error {
   status: number
   constructor(message: string, status: number) {
@@ -40,10 +43,17 @@ export type ApiUser = {
   username: string
   role: 'owner' | 'staff'
   is_active: boolean
+  branch_id?: number | null
+  branch_code?: string | null
+  branch_name?: string | null
 }
 
 export type BootstrapPayload = {
   user: ApiUser | null
+  branch_enabled?: boolean
+  branch_unassigned?: boolean
+  branches?: DbBranch[]
+  active_branch_id?: BranchFilter | null
   categories?: DbCategory[]
   products?: DbProduct[]
   variants?: DbProductVariant[]
@@ -68,11 +78,14 @@ export type XenditSessionCreateInput = {
   customer_name?: string | null
   customer_email?: string | null
   customer_phone?: string | null
+  branch_id?: number
+  view_branch_id?: BranchFilter
 }
 
 export type XenditSessionCreateResponse = {
   reused?: boolean
   sale_id: number
+  branch_id?: number | null
   receipt_no?: string
   session: DbXenditSession
   payment_link_url: string
@@ -98,9 +111,40 @@ export type CatalogSnapshot = {
   variants: DbProductVariant[]
 }
 
+function buildActionUrl(
+  action: string,
+  params?: Record<string, string | number | undefined>,
+): string {
+  const sp = new URLSearchParams()
+  sp.set('action', action)
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') {
+        sp.set(k, String(v))
+      }
+    }
+  }
+  return `${API_URL}?${sp.toString()}`
+}
+
+function branchQuery(
+  branch?: BranchFilter | null,
+): Record<string, string | undefined> {
+  if (branch === undefined || branch === null) return {}
+  return { branch_id: String(branch) }
+}
+
+function viewBranchQuery(
+  branch?: BranchFilter | null,
+): Record<string, string | undefined> {
+  if (branch === undefined || branch === null) return {}
+  return { view_branch_id: String(branch) }
+}
+
 async function request<T>(
   action: string,
   body?: Record<string, unknown>,
+  params?: Record<string, string | number | undefined>,
 ): Promise<T> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -109,15 +153,12 @@ async function request<T>(
     headers['Content-Type'] = 'application/json'
     headers['X-Requested-With'] = CSRF_HEADER_VALUE
   }
-  const response = await fetch(
-    `${API_URL}?action=${encodeURIComponent(action)}`,
-    {
-      method: body ? 'POST' : 'GET',
-      credentials: 'same-origin',
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    },
-  )
+  const response = await fetch(buildActionUrl(action, params), {
+    method: body ? 'POST' : 'GET',
+    credentials: 'same-origin',
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  })
   const payload = await response.json().catch(() => ({}))
   if (!response.ok || payload.success === false) {
     throw new ApiError(
@@ -131,19 +172,17 @@ async function request<T>(
 async function requestForm<T>(
   action: string,
   formData: FormData,
+  params?: Record<string, string | number | undefined>,
 ): Promise<T> {
-  const response = await fetch(
-    `${API_URL}?action=${encodeURIComponent(action)}`,
-    {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        Accept: 'application/json',
-        'X-Requested-With': CSRF_HEADER_VALUE,
-      },
-      body: formData,
+  const response = await fetch(buildActionUrl(action, params), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      Accept: 'application/json',
+      'X-Requested-With': CSRF_HEADER_VALUE,
     },
-  )
+    body: formData,
+  })
   const payload = await response.json().catch(() => ({}))
   if (!response.ok || payload.success === false) {
     throw new ApiError(
@@ -155,19 +194,35 @@ async function requestForm<T>(
 }
 
 export const api = {
-  // Session & Employees
-  bootstrap: () => request<BootstrapPayload>('bootstrap'),
+  // Session, Branches & Employees
+  bootstrap: (branch?: BranchFilter) =>
+    request<BootstrapPayload>('bootstrap', undefined, branchQuery(branch)),
   me: () => request<{ user: ApiUser | null }>('me'),
   login: (username: string, password: string) =>
     request<{ user: ApiUser }>('login', { username, password }),
   logout: () => request<{ success: boolean }>('logout', {}),
+  branches: () =>
+    request<{ branch_enabled: boolean; branches: DbBranch[] }>('branches'),
+  saveBranch: (input: {
+    branch_id: number
+    branch_name: string
+    address?: string | null
+    phone?: string | null
+  }) =>
+    request<{ branch: DbBranch; branches: DbBranch[] }>('branch_save', input),
   users: () => request<{ users: ApiUser[] }>('users'),
   createUser: (input: {
     name: string
     username: string
     password: string
     role: 'owner' | 'staff'
+    branch_id?: number | null
   }) => request<{ user: ApiUser }>('create_user', input),
+  updateUserBranch: (employee_id: number, branch_id: number) =>
+    request<{ user: ApiUser }>('update_user_branch', {
+      employee_id,
+      branch_id,
+    }),
   toggleUserStatus: (employee_id: number, is_active: boolean) =>
     request<{ user: ApiUser }>('toggle_user_status', {
       employee_id,
@@ -177,8 +232,12 @@ export const api = {
     request<{ message: string }>('change_password', input),
   updateProfile: (input: { name: string }) =>
     request<{ user: ApiUser }>('update_profile', input),
-  auditLogs: () =>
-    request<{ audit_enabled: boolean; logs: DbAuditLog[] }>('audit_logs'),
+  auditLogs: (opts?: { branch_id?: BranchFilter }) =>
+    request<{
+      audit_enabled: boolean
+      branch_enabled?: boolean
+      logs: DbAuditLog[]
+    }>('audit_logs', undefined, branchQuery(opts?.branch_id)),
 
   // Vendors (Suppliers)
   vendors: () => request<{ vendors: DbVendor[] }>('vendors'),
@@ -196,60 +255,98 @@ export const api = {
     request<{ vendor_id: number }>('vendor_delete', { vendor_id }),
 
   // Products & Variants
-  catalog: () => request<CatalogSnapshot>('catalog'),
-  saveProduct: (input: {
-    product_id?: number | null
-    product_code: string
-    product_name: string
-    category_id: number
-    description?: string | null
-    expected_version?: string
-  }) => request<{ product_id: number } & CatalogSnapshot>('product_save', input),
-  uploadProductPhoto: (product_id: number, file: File) => {
+  catalog: (branch?: BranchFilter) =>
+    request<CatalogSnapshot>('catalog', undefined, branchQuery(branch)),
+  saveProduct: (
+    input: {
+      product_id?: number | null
+      product_code: string
+      product_name: string
+      category_id: number
+      description?: string | null
+      expected_version?: string
+    },
+    viewBranchId?: BranchFilter,
+  ) =>
+    request<{ product_id: number } & CatalogSnapshot>(
+      'product_save',
+      input,
+      viewBranchQuery(viewBranchId),
+    ),
+  uploadProductPhoto: (
+    product_id: number,
+    file: File,
+    viewBranchId?: BranchFilter,
+  ) => {
     const formData = new FormData()
     formData.append('product_id', String(product_id))
     formData.append('photo', file)
     return requestForm<
       { product_id: number; photo_url: string } & CatalogSnapshot
-    >('product_photo_upload', formData)
+    >('product_photo_upload', formData, viewBranchQuery(viewBranchId))
   },
-  deleteProductPhoto: (product_id: number) =>
+  deleteProductPhoto: (product_id: number, viewBranchId?: BranchFilter) =>
     request<{ product_id: number; photo_url: null } & CatalogSnapshot>(
       'product_photo_delete',
       { product_id },
+      viewBranchQuery(viewBranchId),
     ),
-  saveVariant: (input: {
-    variant_id?: number | null
-    product_id: number
-    sku: string
-    variant_name: string
-    price: number | null
-    is_active: boolean
-    expected_version?: string
-  }) => request<{ variant_id: number } & CatalogSnapshot>('variant_save', input),
-  uploadVariantPhoto: (variant_id: number, file: File) => {
+  saveVariant: (
+    input: {
+      variant_id?: number | null
+      product_id: number
+      sku: string
+      variant_name: string
+      price: number | null
+      is_active: boolean
+      expected_version?: string
+    },
+    viewBranchId?: BranchFilter,
+  ) =>
+    request<{ variant_id: number } & CatalogSnapshot>(
+      'variant_save',
+      input,
+      viewBranchQuery(viewBranchId),
+    ),
+  uploadVariantPhoto: (
+    variant_id: number,
+    file: File,
+    viewBranchId?: BranchFilter,
+  ) => {
     const formData = new FormData()
     formData.append('variant_id', String(variant_id))
     formData.append('photo', file)
     return requestForm<
       { variant_id: number; photo_url: string } & CatalogSnapshot
-    >('variant_photo_upload', formData)
+    >('variant_photo_upload', formData, viewBranchQuery(viewBranchId))
   },
-  deleteVariantPhoto: (variant_id: number) =>
+  deleteVariantPhoto: (variant_id: number, viewBranchId?: BranchFilter) =>
     request<{ variant_id: number; photo_url: null } & CatalogSnapshot>(
       'variant_photo_delete',
       { variant_id },
+      viewBranchQuery(viewBranchId),
     ),
-  toggleVariant: (variant_id: number, is_active: boolean) =>
-    request<{ variant_id: number } & CatalogSnapshot>('variant_toggle', {
-      variant_id,
-      is_active,
-    }),
+  toggleVariant: (
+    variant_id: number,
+    is_active: boolean,
+    viewBranchId?: BranchFilter,
+  ) =>
+    request<{ variant_id: number } & CatalogSnapshot>(
+      'variant_toggle',
+      { variant_id, is_active },
+      viewBranchQuery(viewBranchId),
+    ),
 
   // Inventory Movements
-  movements: () => request<{ movements: DbInventoryMovement[] }>('movements'),
+  movements: (opts?: { branch_id?: BranchFilter; test_data?: 'live' | 'only' }) =>
+    request<{ movements: DbInventoryMovement[] }>('movements', undefined, {
+      ...branchQuery(opts?.branch_id),
+      test_data: opts?.test_data,
+    }),
   createMovement: (input: {
     variant_id: number
+    branch_id?: number
+    view_branch_id?: BranchFilter
     movement_type: Exclude<MovementType, 'sale'>
     qty_change: number
     remarks?: string | null
@@ -262,7 +359,11 @@ export const api = {
     >('movement_create', input),
 
   // Sales & Payments
-  sales: () => request<{ sales: DbSale[] }>('sales'),
+  sales: (opts?: { branch_id?: BranchFilter; test_data?: 'live' | 'only' }) =>
+    request<{ sales: DbSale[] }>('sales', undefined, {
+      ...branchQuery(opts?.branch_id),
+      test_data: opts?.test_data,
+    }),
   createSale: (input: {
     items: Array<{ variant_id: number; qty: number; unit_price?: number }>
     sale_status: Exclude<DbSaleStatus, 'voided'>
@@ -271,6 +372,8 @@ export const api = {
     reference_no?: string | null
     allow_override?: boolean
     client_request_id?: string
+    branch_id?: number
+    view_branch_id?: BranchFilter
   }) =>
     request<
       {
@@ -283,6 +386,7 @@ export const api = {
     sale_id: number
     sale_status: DbSaleStatus
     payment_method?: DbPaymentMethod
+    view_branch_id?: BranchFilter
   }) =>
     request<
       {
@@ -295,6 +399,9 @@ export const api = {
   // Xendit Payment Sessions (TEST MODE ONLY)
   createXenditSession: (input: XenditSessionCreateInput) =>
     request<XenditSessionCreateResponse>('xendit_session_create', input),
-  verifyXenditSession: (input: { sale_id?: number; reference_id?: string }) =>
-    request<XenditSessionVerifyResponse>('xendit_session_verify', input),
+  verifyXenditSession: (input: {
+    sale_id?: number
+    reference_id?: string
+    view_branch_id?: BranchFilter
+  }) => request<XenditSessionVerifyResponse>('xendit_session_verify', input),
 }

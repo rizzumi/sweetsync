@@ -75,12 +75,15 @@ try {
     $action = $_GET['action'] ?? '';
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
-    // Auth & Employees
+    // Auth, Branches & Employees
     if ($action === 'me') handle_me();
     if ($action === 'login' && $method === 'POST') handle_login();
     if ($action === 'logout' && $method === 'POST') handle_logout();
+    if ($action === 'branches') handle_branches();
+    if ($action === 'branch_save' && $method === 'POST') handle_branch_save();
     if ($action === 'users') handle_users();
     if ($action === 'create_user' && $method === 'POST') handle_create_user();
+    if ($action === 'update_user_branch' && $method === 'POST') handle_update_user_branch();
     if ($action === 'toggle_user_status' && $method === 'POST') handle_toggle_user_status();
     if ($action === 'change_password' && $method === 'POST') handle_change_password();
     if ($action === 'update_profile' && $method === 'POST') handle_update_profile();
@@ -121,15 +124,68 @@ try {
         if (!$user) {
             ok(['user' => null]);
         }
-        $snap = catalog_snapshot();
+
+        assert_branch_schema_consistent();
+        $branchEnabled = branch_feature_ready();
+        $branches = [];
+        $branchUnassigned = false;
+        $viewBranchId = null;
+
+        if ($branchEnabled) {
+            if ($user['role'] !== 'owner') {
+                $assigned = $user['branch_id'] ?? null;
+                if ($assigned === null || $assigned < 1 || !find_branch((int)$assigned, true)) {
+                    $branchUnassigned = true;
+                } else {
+                    $viewBranchId = (int)$assigned;
+                    $branches = array_values(array_filter([find_branch($viewBranchId, true)]));
+                }
+            } else {
+                $branches = list_branches(true);
+                try {
+                    $viewBranchId = resolve_read_branch_id($user, $_GET['branch_id'] ?? null);
+                } catch (ApiException $e) {
+                    if ($e->status === 422) {
+                        $viewBranchId = null;
+                    } else {
+                        throw $e;
+                    }
+                }
+            }
+        }
+
+        if ($branchUnassigned) {
+            ok([
+                'user' => $user,
+                'branch_enabled' => true,
+                'branch_unassigned' => true,
+                'branches' => [],
+                'active_branch_id' => null,
+                'categories' => [],
+                'products' => [],
+                'variants' => [],
+                'vendors' => [],
+                'movements' => [],
+                'sales' => [],
+                'xendit_enabled' => xendit_is_configured(),
+                'xendit_key_configured' => xendit_is_test_key(xendit_secret_key()),
+                'xendit_table_ready' => xendit_table_exists(),
+            ]);
+        }
+
+        $snap = catalog_snapshot($viewBranchId, $user['role'] === 'owner');
         ok([
             'user' => $user,
+            'branch_enabled' => $branchEnabled,
+            'branch_unassigned' => false,
+            'branches' => $branches,
+            'active_branch_id' => $viewBranchId ?? 'all',
             'categories' => $snap['categories'],
             'products' => $snap['products'],
             'variants' => $snap['variants'],
             'vendors' => array_map('vendor_row', db()->query('SELECT ' . VENDOR_COLUMNS . ' FROM vendor ORDER BY last_name, first_name, vendor_id')->fetchAll()),
-            'movements' => list_movements(),
-            'sales' => list_sales(),
+            'movements' => list_movements(300, $viewBranchId, 'live'),
+            'sales' => list_sales(300, $viewBranchId, 'live'),
             'xendit_enabled' => xendit_is_configured(),
             'xendit_key_configured' => xendit_is_test_key(xendit_secret_key()),
             'xendit_table_ready' => xendit_table_exists(),

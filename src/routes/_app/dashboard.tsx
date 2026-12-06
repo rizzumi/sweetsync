@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Boxes,
+  Building2,
   Clock,
   Package,
   Plus,
@@ -115,6 +116,9 @@ function saleMetricsForCategory(
 function DashboardPage() {
   const {
     user,
+    branchEnabled,
+    branches,
+    activeBranchId,
     categories,
     sales,
     variants,
@@ -128,6 +132,11 @@ function DashboardPage() {
   const [breakdownMode, setBreakdownMode] = useState<BreakdownMode>('category')
   const [refreshing, setRefreshing] = useState(false)
   const [now, setNow] = useState(() => new Date())
+  const showBranchComparison =
+    branchEnabled &&
+    user?.role === 'owner' &&
+    activeBranchId === 'all' &&
+    branches.length > 0
 
   // Keep dashboard KPIs and charts synced with live MySQL whenever the user returns here.
   useEffect(() => {
@@ -201,6 +210,46 @@ function DashboardPage() {
       ),
     [completed, categoryFilter, variantCategoryMap],
   )
+
+  const branchComparison = useMemo(() => {
+    if (!showBranchComparison) return []
+    return branches.map((b) => {
+      const branchSales = completed.filter((s) => s.branch_id === b.branch_id)
+      const branchRev = branchSales.reduce(
+        (sum, sale) =>
+          sum +
+          saleMetricsForCategory(sale, categoryFilter, variantCategoryMap)
+            .revenue,
+        0,
+      )
+      const stockUnits = variants.reduce(
+        (sum, v) => sum + (v.branch_stocks?.[b.branch_id] ?? 0),
+        0,
+      )
+      const lowCount = variants.filter(
+        (v) =>
+          v.is_active &&
+          (v.branch_stocks?.[b.branch_id] ?? 0) <=
+            getVariantThreshold(v.variant_id),
+      ).length
+      return {
+        branch: b,
+        orders: branchSales.length,
+        revenue: branchRev,
+        avgTicket: branchSales.length > 0 ? branchRev / branchSales.length : 0,
+        stockUnits,
+        lowCount,
+      }
+    })
+  }, [
+    showBranchComparison,
+    branches,
+    completed,
+    categoryFilter,
+    variantCategoryMap,
+    variants,
+    getVariantThreshold,
+  ])
 
   const pending = useMemo(
     () => sales.filter((sale) => sale.sale_status === 'draft'),
@@ -586,9 +635,16 @@ function DashboardPage() {
                   className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-3 text-[14px] sm:flex-nowrap sm:gap-4 sm:px-6 sm:py-4 sm:text-[14.5px]"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold">
-                      {sale.receipt_no} · Walk-in customer
-                    </p>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <p className="truncate font-semibold">
+                        {sale.receipt_no} · Walk-in customer
+                      </p>
+                      {showBranchComparison && sale.branch_code ? (
+                        <span className="shrink-0 rounded border bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold">
+                          {sale.branch_code}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="truncate text-[12.5px] text-muted-foreground sm:text-[13px]">
                       {isSameDay(new Date(sale.sale_date), now)
                         ? `Today, ${formatTime(sale.sale_date)}`
@@ -759,6 +815,79 @@ function DashboardPage() {
           </section>
         </div>
       </div>
+
+      {showBranchComparison ? (
+        <section className="rounded-xl border bg-card p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-5 w-5 text-primary" />
+              <div>
+                <h2 className="text-[16px] font-semibold sm:text-[17px]">
+                  Branch Comparison
+                </h2>
+                <p className="text-[13px] text-muted-foreground">
+                  Live completed sales ({PERIOD_LABEL[period].toLowerCase()}) and
+                  current inventory per store · test data excluded
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/reports"
+              className="text-[13px] font-semibold text-primary hover:underline"
+            >
+              Full branch report →
+            </Link>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 sm:gap-4">
+            {branchComparison.map((item) => (
+              <div
+                key={item.branch.branch_id}
+                className="rounded-xl border bg-muted/30 p-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-[15px] font-bold">
+                      {item.branch.branch_name}
+                    </p>
+                    <p className="truncate text-[12px] text-muted-foreground">
+                      {item.branch.address ?? item.branch.branch_code}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full border bg-card px-2.5 py-0.5 font-mono text-[11px] font-bold">
+                    {item.branch.branch_code}
+                  </span>
+                </div>
+                <div className="mt-3.5 grid grid-cols-3 gap-2 border-t pt-3 text-[12.5px]">
+                  <div>
+                    <p className="text-muted-foreground">Revenue</p>
+                    <p className="tabular font-bold text-primary-deep">
+                      {formatPesoShort(item.revenue)}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {item.orders} sale{item.orders === 1 ? '' : 's'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">Avg ticket</p>
+                    <p className="tabular font-semibold">
+                      {formatPeso(item.avgTicket)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-muted-foreground">Live stock</p>
+                    <p className="tabular font-semibold">
+                      {item.stockUnits} units
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {item.lowCount} low-stock
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
     </div>
   )
 }

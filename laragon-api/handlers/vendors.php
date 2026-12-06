@@ -37,7 +37,8 @@ function find_vendor(int $id): ?array {
 }
 
 function handle_vendors(): never {
-    requireUser();
+    $user = requireUser();
+    resolve_read_branch_id($user, null);
     $rows = db()->query('SELECT ' . VENDOR_COLUMNS . ' FROM vendor ORDER BY last_name, first_name, vendor_id')->fetchAll();
     ok(['vendors' => array_map('vendor_row', $rows)]);
 }

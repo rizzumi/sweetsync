@@ -12,6 +12,15 @@
 
 export type Role = 'owner' | 'staff'
 
+export type DbBranch = {
+  branch_id: number
+  branch_code: string
+  branch_name: string
+  address: string | null
+  phone: string | null
+  is_active: boolean
+}
+
 export type DbCategory = {
   category_id: number
   category_code: string
@@ -45,9 +54,11 @@ export type DbProductVariant = {
   is_active: boolean
   /** Optional variant-specific photo URL persisted in MySQL product_variant.photo_url */
   photo_url?: string | null
-  /** Calculated strictly from SUM(inventory_movement.qty_change) */
+  /** Calculated strictly from SUM(inventory_movement.qty_change) excluding test data */
   stock_qty: number
   movement_count: number
+  /** Owner-only per-branch live stock breakdown keyed by branch_id */
+  branch_stocks?: Record<number, number>
   /** Server-generated optimistic concurrency token */
   version_token?: string
 }
@@ -67,6 +78,9 @@ export type DbVendor = {
 export type DbAuditLog = {
   audit_id: number
   employee_id: number | null
+  branch_id?: number | null
+  branch_code?: string | null
+  branch_name?: string | null
   employee_name: string
   employee_role: string
   action_type: string
@@ -94,11 +108,15 @@ export type DbInventoryMovement = {
   product_name: string
   employee_id: number
   employee_name: string
+  branch_id?: number | null
+  branch_code?: string | null
+  branch_name?: string | null
   sale_item_id: number | null
   movement_date: string
   movement_type: MovementType
   qty_change: number
   remarks: string | null
+  is_test_data?: boolean
 }
 
 export type DbPaymentMethod = 'cash' | 'gcash' | 'bank_transfer' | 'card' | 'other'
@@ -157,12 +175,17 @@ export type DbSale = {
   sale_date: string
   employee_id: number
   employee_name: string
+  branch_id?: number | null
+  branch_code?: string | null
+  branch_name?: string | null
+  branch_address?: string | null
   sale_status: DbSaleStatus
   subtotal: number
   discount: number
   total_due: number
   payment_method: DbPaymentMethod
   reference_no: string | null
+  is_test_data?: boolean
   items: DbSaleItem[]
   payments: DbPayment[]
   cash_received?: number

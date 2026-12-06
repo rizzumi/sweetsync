@@ -47,12 +47,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Switch } from '@/components/ui/switch'
 import {
   PageHeader,
   PaginationBar,
   StatusBadge,
 } from '@/components/sweetsync/parts'
 import { ReceiptDialog } from '@/components/sweetsync/receipt'
+import { api } from '@/lib/api'
 import { downloadCsv } from '@/lib/csv'
 import {
   PAYMENT_METHOD_LABELS,
@@ -89,6 +91,8 @@ function SalesHistoryPage() {
     user,
     settings,
     xenditEnabled,
+    branchEnabled,
+    activeBranchId,
     updateSaleStatus,
     startXenditCheckout,
     verifyXenditCheckout,
@@ -102,7 +106,12 @@ function SalesHistoryPage() {
   const [voidTarget, setVoidTarget] = useState<DbSale | null>(null)
   const [voidBusy, setVoidBusy] = useState(false)
   const [xenditBusyId, setXenditBusyId] = useState<number | null>(null)
+  const [showArchivedTest, setShowArchivedTest] = useState(false)
+  const [archivedSales, setArchivedSales] = useState<DbSale[]>([])
+  const [archivedLoading, setArchivedLoading] = useState(false)
+  const [archivedError, setArchivedError] = useState<string | null>(null)
   const isOwner = user?.role === 'owner'
+  const showBranchColumn = branchEnabled && activeBranchId === 'all'
 
   const filtered = useMemo(() => {
     const now = new Date()
@@ -119,6 +128,8 @@ function SalesHistoryPage() {
       return (
         sale.receipt_no.toLowerCase().includes(q) ||
         sale.employee_name.toLowerCase().includes(q) ||
+        (sale.branch_name ?? '').toLowerCase().includes(q) ||
+        (sale.branch_code ?? '').toLowerCase().includes(q) ||
         (sale.reference_no ?? '').toLowerCase().includes(q) ||
         (sale.xendit_session?.reference_id ?? '').toLowerCase().includes(q) ||
         (sale.xendit_session?.payment_session_id ?? '').toLowerCase().includes(q) ||
@@ -235,12 +246,37 @@ function SalesHistoryPage() {
     }
   }
 
+  const fetchArchivedTestSales = async () => {
+    setArchivedLoading(true)
+    setArchivedError(null)
+    try {
+      const res = await api.sales({ branch_id: 'all', test_data: 'only' })
+      setArchivedSales(res.sales)
+    } catch (err) {
+      setArchivedError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load archived test sales.',
+      )
+    } finally {
+      setArchivedLoading(false)
+    }
+  }
+
+  const toggleArchivedViewer = (checked: boolean) => {
+    setShowArchivedTest(checked)
+    if (checked) {
+      void fetchArchivedTestSales()
+    }
+  }
+
   const exportCsv = () => {
     downloadCsv(
       `sweetsync-sales-${new Date().toISOString().slice(0, 10)}.csv`,
       [
         'Receipt No.',
         'Date',
+        ...(branchEnabled ? ['Branch'] : []),
         'Transaction Type',
         'Items',
         'Payment Method',
@@ -254,6 +290,9 @@ function SalesHistoryPage() {
       filtered.map((sale) => [
         sale.receipt_no,
         new Date(sale.sale_date).toLocaleString('en-PH'),
+        ...(branchEnabled
+          ? [sale.branch_name ?? sale.branch_code ?? 'Unassigned']
+          : []),
         'Walk-in customer',
         sale.items
           .map(
@@ -437,13 +476,20 @@ function SalesHistoryPage() {
               {rows.map((sale) => (
                 <TableRow key={sale.sale_id}>
                   <TableCell className="pl-5">
-                    <button
-                      type="button"
-                      onClick={() => setReceipt(sale)}
-                      className="text-left text-[15px] font-bold text-primary-deep hover:underline"
-                    >
-                      {sale.receipt_no}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReceipt(sale)}
+                        className="text-left text-[15px] font-bold text-primary-deep hover:underline"
+                      >
+                        {sale.receipt_no}
+                      </button>
+                      {showBranchColumn && sale.branch_code ? (
+                        <span className="rounded-md border bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-foreground">
+                          {sale.branch_code}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="text-[12.5px] text-muted-foreground">
                       {formatDate(sale.sale_date)} · {formatTime(sale.sale_date)}
                     </p>
@@ -511,7 +557,9 @@ function SalesHistoryPage() {
                         <DropdownMenuItem onSelect={() => setReceipt(sale)}>
                           <ReceiptText /> View &amp; print receipt
                         </DropdownMenuItem>
-                        {sale.sale_status === 'draft' && sale.xendit_session ? (
+                        {!sale.is_test_data &&
+                        sale.sale_status === 'draft' &&
+                        sale.xendit_session ? (
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
@@ -542,7 +590,7 @@ function SalesHistoryPage() {
                             ) : null}
                           </>
                         ) : null}
-                        {sale.sale_status === 'draft' ? (
+                        {!sale.is_test_data && sale.sale_status === 'draft' ? (
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
@@ -552,7 +600,9 @@ function SalesHistoryPage() {
                             </DropdownMenuItem>
                           </>
                         ) : null}
-                        {isOwner && sale.sale_status !== 'voided' ? (
+                        {isOwner &&
+                        !sale.is_test_data &&
+                        sale.sale_status !== 'voided' ? (
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
@@ -582,6 +632,147 @@ function SalesHistoryPage() {
         />
       </div>
 
+      {isOwner && branchEnabled ? (
+        <section
+          aria-label="Archived and test sales viewer"
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed bg-muted/30 px-4 py-3">
+            <div>
+              <p className="text-[13.5px] font-semibold">
+                Archived &amp; Xendit Test Sales (Owner Read-Only)
+              </p>
+              <p className="text-[12px] text-muted-foreground">
+                Off by default. Preserved historical test sales and Xendit Test
+                Mode demos never count toward live KPIs, stock, or reports.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {showArchivedTest ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={archivedLoading}
+                  onClick={() => void fetchArchivedTestSales()}
+                >
+                  {archivedLoading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  Refresh
+                </Button>
+              ) : null}
+              <label className="flex items-center gap-2 text-[13px] font-medium">
+                <Switch
+                  checked={showArchivedTest}
+                  onCheckedChange={toggleArchivedViewer}
+                />
+                View archived test sales
+              </label>
+            </div>
+          </div>
+
+          {showArchivedTest ? (
+            <div className="overflow-hidden rounded-xl border border-warning/35 bg-card">
+              <div className="border-b border-warning/25 bg-warning-soft/40 px-4 py-3 text-[12.5px] text-muted-foreground">
+                <span className="font-semibold text-foreground">
+                  Read-only archive ({archivedSales.length} record
+                  {archivedSales.length === 1 ? '' : 's'}):
+                </span>{' '}
+                Status updates and voiding are disabled on archived/test rows.
+              </div>
+              {archivedLoading ? (
+                <div className="flex items-center justify-center gap-2 px-6 py-10 text-[13.5px] text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Loading archived
+                  test sales…
+                </div>
+              ) : archivedError ? (
+                <div className="px-6 py-8 text-center text-[13.5px] text-destructive">
+                  {archivedError}
+                </div>
+              ) : archivedSales.length === 0 ? (
+                <div className="px-6 py-10 text-center text-[13.5px] text-muted-foreground">
+                  No archived or Xendit test sales recorded.
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="pl-5">Receipt</TableHead>
+                      <TableHead>Branch / Classification</TableHead>
+                      <TableHead className="hidden md:table-cell">
+                        Cashier &amp; Items
+                      </TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Total Due</TableHead>
+                      <TableHead className="pr-5 text-right">Receipt</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {archivedSales.map((sale) => (
+                      <TableRow key={`arch-${sale.sale_id}`}>
+                        <TableCell className="pl-5">
+                          <span className="font-bold text-foreground">
+                            {sale.receipt_no}
+                          </span>
+                          <p className="text-[12px] text-muted-foreground">
+                            {formatDate(sale.sale_date)} ·{' '}
+                            {formatTime(sale.sale_date)}
+                          </p>
+                        </TableCell>
+                        <TableCell>
+                          <span className="inline-flex rounded-full border border-warning/40 bg-warning-soft/50 px-2.5 py-0.5 text-[11px] font-semibold text-warning">
+                            {sale.branch_name ?? 'Unassigned · Legacy Test'}
+                          </span>
+                        </TableCell>
+                        <TableCell className="hidden max-w-[320px] md:table-cell">
+                          <p className="text-[12.5px] font-medium">
+                            {sale.employee_name} ·{' '}
+                            {PAYMENT_METHOD_LABELS[sale.payment_method] ??
+                              sale.payment_method}
+                          </p>
+                          <p className="truncate text-[12px] text-muted-foreground">
+                            {sale.items
+                              .map(
+                                (item) =>
+                                  `${item.qty}× ${item.product_name} (${item.variant_name})`,
+                              )
+                              .join(', ')}
+                          </p>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={sale.sale_status} />
+                            {sale.xendit_session ? (
+                              <XenditStatusPill session={sale.xendit_session} />
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="tabular text-right font-bold">
+                          {formatPeso(sale.total_due)}
+                        </TableCell>
+                        <TableCell className="pr-5 text-right">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setReceipt(sale)}
+                          >
+                            <ReceiptText className="h-3.5 w-3.5" /> View
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       <ReceiptDialog
         sale={receipt}
         settings={settings}
@@ -600,6 +791,7 @@ function SalesHistoryPage() {
               <span className="font-semibold text-foreground">
                 {voidTarget?.receipt_no} (
                 {voidTarget ? formatPeso(voidTarget.total_due) : ''})
+                {voidTarget?.branch_name ? ` at ${voidTarget.branch_name}` : ''}
               </span>{' '}
               marks this sale as voided and automatically writes return stock
               movements to restore deducted inventory in MySQL. This action is

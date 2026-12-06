@@ -59,6 +59,9 @@ const PRODUCTS_PAGE_SIZE = 8
 function ProductsPage() {
   const {
     user,
+    branchEnabled,
+    branches,
+    activeBranchId,
     categories,
     products,
     variants,
@@ -74,6 +77,8 @@ function ProductsPage() {
   } = useSweetSync()
 
   const isOwner = user?.role === 'owner'
+  const showBranchBreakdown =
+    branchEnabled && isOwner && activeBranchId === 'all' && branches.length > 0
   const [query, setQuery] = useState('')
   const [categoryId, setCategoryId] = useState<number | 'all'>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
@@ -426,6 +431,20 @@ function ProductsPage() {
                                   threshold={threshold}
                                   movementCount={variant.movement_count}
                                 />
+                                {showBranchBreakdown ? (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {branches.map((b) => (
+                                      <span
+                                        key={b.branch_id}
+                                        className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground"
+                                      >
+                                        {b.branch_code}:{' '}
+                                        {variant.branch_stocks?.[b.branch_id] ??
+                                          0}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : null}
                               </div>
                             </div>
                           </div>

@@ -44,9 +44,92 @@ function handle_logout(): never {
     ok();
 }
 
+function handle_branches(): never {
+    $user = requireUser();
+    assert_branch_schema_consistent();
+    $enabled = branch_feature_ready();
+    if (!$enabled) {
+        ok([
+            'branch_enabled' => false,
+            'branches' => [],
+        ]);
+    }
+    if ($user['role'] === 'owner') {
+        ok([
+            'branch_enabled' => true,
+            'branches' => list_branches(true),
+        ]);
+    }
+    $assignedId = resolve_read_branch_id($user, null);
+    ok([
+        'branch_enabled' => true,
+        'branches' => $assignedId ? array_values(array_filter([find_branch($assignedId, true)])) : [],
+    ]);
+}
+
+function handle_branch_save(): never {
+    $actor = requireOwner();
+    if (!branch_feature_ready()) {
+        fail('Multi-branch support is not enabled yet. Run migrations/004_branches_and_test_data.sql first.', 503);
+    }
+
+    $in = body();
+    $branchId = int_value($in['branch_id'] ?? null);
+    if (!$branchId || $branchId < 1) fail('Invalid branch.');
+
+    $branchName = str_field($in, 'branch_name', 80, true, 'Branch name');
+    $address = str_field($in, 'address', 255, false, 'Branch address');
+    $phone = str_field($in, 'phone', 30, false, 'Branch phone');
+    if ($phone !== null && !preg_match('/^[0-9+()\-\s]{7,30}$/', $phone)) {
+        fail('Enter a valid branch phone number (digits, spaces, +, - and parentheses only).');
+    }
+
+    try {
+        tx(function (PDO $pdo) use ($actor, $branchId, $branchName, $address, $phone) {
+            $lock = $pdo->prepare('SELECT branch_id, branch_code, branch_name FROM branch WHERE branch_id = ? FOR UPDATE');
+            $lock->execute([$branchId]);
+            $existing = $lock->fetch();
+            if (!$existing) fail('Branch not found.', 404);
+
+            $upd = $pdo->prepare('UPDATE branch SET branch_name = ?, address = ?, phone = ? WHERE branch_id = ?');
+            $upd->execute([$branchName, $address, $phone, $branchId]);
+
+            record_audit(
+                $actor,
+                'branch_update',
+                'branch',
+                $branchId,
+                "Updated {$existing['branch_code']} ($branchName) branch details",
+                $pdo,
+                $branchId
+            );
+        });
+    } catch (PDOException $e) {
+        if (is_duplicate($e)) fail('Another branch already uses that branch name.', 409);
+        throw $e;
+    }
+
+    ok([
+        'branch' => find_branch($branchId, false),
+        'branches' => list_branches(true),
+    ]);
+}
+
 function handle_users(): never {
     requireOwner();
-    $rows = db()->query('SELECT e.employee_id, e.full_name AS name, e.username, r.role_name, e.is_active FROM employee e JOIN role r ON r.role_id = e.role_id ORDER BY e.employee_id')->fetchAll();
+    $hasBranch = branch_feature_ready();
+    $sql = $hasBranch
+        ? 'SELECT e.employee_id, e.full_name AS name, e.username, r.role_name, e.is_active,
+                  e.branch_id, b.branch_code, b.branch_name
+           FROM employee e
+           JOIN role r ON r.role_id = e.role_id
+           LEFT JOIN branch b ON b.branch_id = e.branch_id
+           ORDER BY e.employee_id'
+        : 'SELECT e.employee_id, e.full_name AS name, e.username, r.role_name, e.is_active
+           FROM employee e
+           JOIN role r ON r.role_id = e.role_id
+           ORDER BY e.employee_id';
+    $rows = db()->query($sql)->fetchAll();
     ok(['users' => array_map('map_user', $rows)]);
 }
 
@@ -61,21 +144,113 @@ function handle_create_user(): never {
     if (!preg_match('/^[A-Za-z0-9._-]{3,50}$/', $username)) fail('Username must be 3–50 characters and use letters, numbers, dots, underscores or hyphens.');
     if (strlen($password) < 8) fail('Password must be at least 8 characters.');
     if (!in_array($role, ['owner', 'staff'], true)) fail('Choose a valid account role.');
+
+    $hasBranch = branch_feature_ready();
+    $branchId = null;
+    $branchInfo = null;
+    if ($hasBranch && $role === 'staff') {
+        $branchId = int_value($input['branch_id'] ?? null);
+        if (!$branchId || $branchId < 1) {
+            fail('Select an assigned branch (Cabiao or Pampanga) for staff accounts.', 422);
+        }
+        $branchInfo = find_branch($branchId, true);
+        if (!$branchInfo) {
+            fail('Selected branch does not exist or is inactive.', 422);
+        }
+    }
+
     $roleName = $role === 'owner' ? 'Owner/Admin' : 'Staff';
     $q = db()->prepare('SELECT role_id FROM role WHERE role_name = ?');
     $q->execute([$roleName]);
     $roleId = $q->fetchColumn();
     if (!$roleId) fail('The selected role is missing from the role table.', 500);
+
     try {
-        $q = db()->prepare('INSERT INTO employee (role_id, full_name, username, password_hash, is_active) VALUES (?, ?, ?, ?, 1)');
-        $q->execute([$roleId, $name, $username, password_hash($password, PASSWORD_DEFAULT)]);
+        if ($hasBranch) {
+            $q = db()->prepare('INSERT INTO employee (role_id, branch_id, full_name, username, password_hash, is_active) VALUES (?, ?, ?, ?, ?, 1)');
+            $q->execute([$roleId, $branchId, $name, $username, password_hash($password, PASSWORD_DEFAULT)]);
+        } else {
+            $q = db()->prepare('INSERT INTO employee (role_id, full_name, username, password_hash, is_active) VALUES (?, ?, ?, ?, 1)');
+            $q->execute([$roleId, $name, $username, password_hash($password, PASSWORD_DEFAULT)]);
+        }
         $newId = (int)db()->lastInsertId();
     } catch (PDOException $e) {
         if (is_duplicate($e)) fail('That username is already in use.', 409);
         throw $e;
     }
-    record_audit($actor, 'user_create', 'employee', $newId, "Created $roleName account @$username ($name)");
-    ok(['user' => ['employee_id' => $newId, 'name' => $name, 'username' => $username, 'role' => $role, 'is_active' => true]], 201);
+
+    $branchNote = $branchInfo ? " ({$branchInfo['branch_name']})" : '';
+    record_audit($actor, 'user_create', 'employee', $newId, "Created $roleName account @$username ($name)$branchNote", null, $branchId);
+    ok([
+        'user' => [
+            'employee_id' => $newId,
+            'name' => $name,
+            'username' => $username,
+            'role' => $role,
+            'is_active' => true,
+            'branch_id' => $branchId,
+            'branch_code' => $branchInfo['branch_code'] ?? null,
+            'branch_name' => $branchInfo['branch_name'] ?? null,
+        ],
+    ], 201);
+}
+
+/** Owner/Admin assigns or updates a Staff account's operating branch. */
+function handle_update_user_branch(): never {
+    $actor = requireOwner();
+    if (!branch_feature_ready()) {
+        fail('Multi-branch support is not enabled yet. Run migrations/004_branches_and_test_data.sql first.', 503);
+    }
+
+    $in = body();
+    $targetId = int_value($in['employee_id'] ?? null);
+    if (!$targetId || $targetId < 1) fail('Invalid employee account.');
+
+    $branchId = int_value($in['branch_id'] ?? null);
+    if (!$branchId || $branchId < 1) fail('Select a valid branch (Cabiao or Pampanga).', 422);
+
+    $branchInfo = find_branch($branchId, true);
+    if (!$branchInfo) fail('Selected branch does not exist or is inactive.', 422);
+
+    $pdo = db();
+    $chk = $pdo->prepare(
+        'SELECT e.employee_id, e.full_name, e.username, r.role_name
+         FROM employee e
+         JOIN role r ON r.role_id = e.role_id
+         WHERE e.employee_id = ? LIMIT 1'
+    );
+    $chk->execute([$targetId]);
+    $target = $chk->fetch();
+    if (!$target) fail('Employee account not found.', 404);
+    if ($target['role_name'] === 'Owner/Admin') {
+        fail('Owner/Admin accounts automatically access all branches and cannot be restricted to one branch.', 422);
+    }
+
+    $upd = $pdo->prepare('UPDATE employee SET branch_id = ? WHERE employee_id = ?');
+    $upd->execute([$branchId, $targetId]);
+
+    $freshStmt = $pdo->prepare(
+        'SELECT e.employee_id, e.full_name AS name, e.username, r.role_name, e.is_active,
+                e.branch_id, b.branch_code, b.branch_name
+         FROM employee e
+         JOIN role r ON r.role_id = e.role_id
+         LEFT JOIN branch b ON b.branch_id = e.branch_id
+         WHERE e.employee_id = ? LIMIT 1'
+    );
+    $freshStmt->execute([$targetId]);
+    $fresh = $freshStmt->fetch();
+
+    record_audit(
+        $actor,
+        'user_branch_update',
+        'employee',
+        $targetId,
+        "Assigned @{$target['username']} ({$target['full_name']}) to {$branchInfo['branch_name']}",
+        $pdo,
+        $branchId
+    );
+
+    ok(['user' => map_user($fresh)]);
 }
 
 /** Owner/Admin activates or deactivates another employee account (cannot deactivate self). */

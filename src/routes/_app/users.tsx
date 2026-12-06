@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import {
   Loader2,
+  MapPin,
   Plus,
   ShieldCheck,
   UserCheck,
@@ -39,7 +40,7 @@ export const Route = createFileRoute('/_app/users')({
 })
 
 function UsersPage() {
-  const { user } = useSweetSync()
+  const { user, branchEnabled, branches } = useSweetSync()
   const [users, setUsers] = useState<ApiUser[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -49,6 +50,8 @@ function UsersPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState<'owner' | 'staff'>('staff')
+  const [branchId, setBranchId] = useState<string>('')
+  const [updatingBranchId, setUpdatingBranchId] = useState<number | null>(null)
   const [toggleTarget, setToggleTarget] = useState<ApiUser | null>(null)
   const [toggleBusy, setToggleBusy] = useState(false)
   const submittingRef = useRef(false)
@@ -92,6 +95,10 @@ function UsersPage() {
       setError('Temporary password must be at least 8 characters.')
       return
     }
+    if (branchEnabled && role === 'staff' && !branchId) {
+      setError('Select an assigned branch (Cabiao or Pampanga) for staff.')
+      return
+    }
     submittingRef.current = true
     setSaving(true)
     try {
@@ -100,11 +107,17 @@ function UsersPage() {
         username: username.trim(),
         password,
         role,
+        branch_id: branchEnabled
+          ? role === 'staff'
+            ? Number(branchId)
+            : null
+          : undefined,
       })
       setName('')
       setUsername('')
       setPassword('')
       setRole('staff')
+      setBranchId('')
       setSuccess('Employee account created successfully.')
       toast.success('Employee account created.')
       const refreshed = await api.users()
@@ -116,6 +129,27 @@ function UsersPage() {
     } finally {
       submittingRef.current = false
       setSaving(false)
+    }
+  }
+
+  const handleBranchChange = async (account: ApiUser, nextBranchId: number) => {
+    setUpdatingBranchId(account.employee_id)
+    try {
+      const res = await api.updateUserBranch(account.employee_id, nextBranchId)
+      setUsers((prev) =>
+        prev.map((u) => (u.employee_id === account.employee_id ? res.user : u)),
+      )
+      toast.success(
+        `Assigned ${res.user.name} to ${res.user.branch_name ?? 'selected branch'}.`,
+      )
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update employee branch.',
+      )
+    } finally {
+      setUpdatingBranchId(null)
     }
   }
 
@@ -178,6 +212,56 @@ function UsersPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap shrink-0 items-center gap-2">
+                  {branchEnabled ? (
+                    account.role === 'owner' ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11.5px] font-semibold text-foreground">
+                        <MapPin className="h-3 w-3 text-primary" />
+                        All Branches
+                      </span>
+                    ) : user?.role === 'owner' ? (
+                      <Select
+                        value={
+                          account.branch_id ? String(account.branch_id) : ''
+                        }
+                        onValueChange={(v) =>
+                          void handleBranchChange(account, Number(v))
+                        }
+                        disabled={updatingBranchId === account.employee_id}
+                      >
+                        <SelectTrigger
+                          aria-label={`Assigned branch for ${account.name}`}
+                          className={`h-8 w-[160px] text-[12px] font-medium ${
+                            !account.branch_id
+                              ? 'border-warning/60 bg-warning-soft/50 text-warning'
+                              : ''
+                          }`}
+                        >
+                          <SelectValue placeholder="Unassigned branch" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {branches.map((b) => (
+                            <SelectItem
+                              key={b.branch_id}
+                              value={String(b.branch_id)}
+                            >
+                              {b.branch_name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                          account.branch_name
+                            ? 'border bg-muted/50 text-foreground'
+                            : 'bg-warning-soft text-warning'
+                        }`}
+                      >
+                        <MapPin className="h-3 w-3" />
+                        {account.branch_name ?? 'Unassigned branch'}
+                      </span>
+                    )
+                  ) : null}
                   <span className="rounded-full bg-accent px-3 py-1 text-[12px] font-semibold text-accent-foreground sm:text-[12.5px]">
                     {account.role === 'owner' ? 'Owner / Admin' : 'Staff'}
                   </span>
@@ -289,6 +373,36 @@ function UsersPage() {
                 </SelectContent>
               </Select>
             </div>
+            {branchEnabled ? (
+              role === 'staff' ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="employee-branch">Assigned Branch *</Label>
+                  <Select value={branchId} onValueChange={setBranchId}>
+                    <SelectTrigger
+                      id="employee-branch"
+                      className="h-10.5 w-full"
+                    >
+                      <SelectValue placeholder="Select Cabiao or Pampanga Branch" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {branches.map((b) => (
+                        <SelectItem
+                          key={b.branch_id}
+                          value={String(b.branch_id)}
+                        >
+                          {b.branch_name} ({b.branch_code})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ) : (
+                <p className="rounded-lg border border-dashed bg-muted/40 px-3 py-2 text-[12.5px] text-muted-foreground">
+                  Owner / Admin accounts automatically access both Cabiao and
+                  Pampanga branches.
+                </p>
+              )
+            ) : null}
             {error && (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>

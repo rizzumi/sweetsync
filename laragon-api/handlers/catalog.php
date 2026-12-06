@@ -3,41 +3,26 @@ declare(strict_types=1);
 
 /*
  * Catalog (Categories, Products, Product Variants), Product & Variant Photo Uploads,
- * and Inventory Movements.
+ * and Branch-Scoped Inventory Movements.
  *
  * CRITICAL DATABASE RULES:
- * - Current stock is ALWAYS calculated from SUM(inventory_movement.qty_change).
+ * - Current stock is ALWAYS calculated from SUM(inventory_movement.qty_change)
+ *   excluding `is_test_data = 1` archived/test movements.
  * - Never store or duplicate stock quantity in product_variant.
- * - Every inventory change is recorded as an inventory_movement row.
- * - Product and Variant photos are stored as validated image files on disk / mounted volume,
- *   and ONLY the URL/path is persisted in product.photo_url and product_variant.photo_url
- *   (never Base64 or binary blobs).
+ * - Product catalog, variants, SKUs, selling prices, and photos are SHARED across branches.
+ * - Inventory movements and calculated stock levels are BRANCH-SPECIFIC.
  */
 
 const MAX_PRODUCT_PHOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 
 /** Checks whether product.photo_url column exists in the current MySQL schema. */
 function product_has_photo_column(): bool {
-    static $hasColumn = null;
-    if (is_bool($hasColumn)) return $hasColumn;
-    $stmt = db()->prepare(
-        'SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
-    );
-    $stmt->execute(['product', 'photo_url']);
-    $hasColumn = ((int)$stmt->fetchColumn()) > 0;
-    return $hasColumn;
+    return schema_column_exists('product', 'photo_url');
 }
 
 /** Checks whether product_variant.photo_url column exists in the current MySQL schema. */
 function variant_has_photo_column(): bool {
-    static $hasColumn = null;
-    if (is_bool($hasColumn)) return $hasColumn;
-    $stmt = db()->prepare(
-        'SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
-    );
-    $stmt->execute(['product_variant', 'photo_url']);
-    $hasColumn = ((int)$stmt->fetchColumn()) > 0;
-    return $hasColumn;
+    return schema_column_exists('product_variant', 'photo_url');
 }
 
 /** Ensures product.photo_url exists before writing a product photo URL. */
@@ -135,7 +120,6 @@ function store_validated_catalog_image(string $prefix, int $entityId): array {
         fail('Image file exceeds the 2 MB size limit.');
     }
 
-    // Validate real file content using finfo and getimagesize (never trust client filename/MIME)
     $finfo = new finfo(FILEINFO_MIME_TYPE);
     $realMime = (string)$finfo->file($tmpPath);
     $allowedMimes = [
@@ -169,8 +153,24 @@ function store_validated_catalog_image(string $prefix, int $entityId): array {
     return [$destPath, $photoUrl];
 }
 
-function catalog_snapshot(): array {
+/** Resolves the Owner's requested view branch filter or locks Staff to their branch. */
+function resolve_catalog_view_branch(array $user, ?array $in = null): ?int {
+    $raw = $_GET['view_branch_id']
+        ?? $_GET['branch_id']
+        ?? ($in['view_branch_id'] ?? ($in['branch_id'] ?? null));
+    return resolve_read_branch_id($user, $raw);
+}
+
+/**
+ * Returns the shared product catalog with live stock counts scoped to `$branchId`
+ * (or combined live branch stock when `$branchId === null`), strictly excluding
+ * `is_test_data = 1` movements.
+ */
+function catalog_snapshot(?int $branchId = null, bool $includeBranchBreakdown = false): array {
     $pdo = db();
+    $hasBranch = branch_feature_ready();
+    $hasTestCol = movement_has_test_data_column();
+
     $catRows = $pdo->query('SELECT category_id, category_code, category_name FROM category ORDER BY category_id')->fetchAll();
     $categories = array_map(fn($r) => [
         'category_id' => (int)$r['category_id'],
@@ -203,6 +203,21 @@ function catalog_snapshot(): array {
         ]),
     ], $prodRows);
 
+    $joinConds = ['im.variant_id = pv.variant_id'];
+    $joinParams = [];
+    if ($hasTestCol) {
+        $joinConds[] = 'im.is_test_data = 0';
+    }
+    if ($hasBranch) {
+        if ($branchId !== null) {
+            $joinConds[] = 'im.branch_id = ?';
+            $joinParams[] = $branchId;
+        } else {
+            $joinConds[] = 'im.branch_id IS NOT NULL';
+        }
+    }
+    $joinClause = implode(' AND ', $joinConds);
+
     $hasVarPhotoCol = variant_has_photo_column();
     $varPhotoSelect = $hasVarPhotoCol ? 'pv.photo_url' : 'NULL AS photo_url';
     $varPhotoGroup = $hasVarPhotoCol ? ', pv.photo_url' : '';
@@ -213,32 +228,59 @@ function catalog_snapshot(): array {
                FROM product_variant pv
                JOIN product p ON p.product_id = pv.product_id
                JOIN category c ON c.category_id = p.category_id
-               LEFT JOIN inventory_movement im ON im.variant_id = pv.variant_id
+               LEFT JOIN inventory_movement im ON $joinClause
                GROUP BY pv.variant_id, pv.product_id, p.product_code, p.product_name, p.category_id, c.category_name, pv.sku, pv.variant_name, pv.price, pv.is_active$varPhotoGroup
                ORDER BY p.product_id, pv.variant_id";
-    $varRows = $pdo->query($varSql)->fetchAll();
-    $variants = array_map(fn($r) => [
-        'variant_id' => (int)$r['variant_id'],
-        'product_id' => (int)$r['product_id'],
-        'product_code' => $r['product_code'],
-        'product_name' => $r['product_name'],
-        'category_id' => (int)$r['category_id'],
-        'category_name' => $r['category_name'],
-        'sku' => $r['sku'],
-        'variant_name' => $r['variant_name'],
-        'price' => $r['price'] !== null ? (float)$r['price'] : null,
-        'is_active' => (bool)$r['is_active'],
-        'photo_url' => $r['photo_url'] !== null && $r['photo_url'] !== '' ? (string)$r['photo_url'] : null,
-        'stock_qty' => (int)$r['stock_qty'],
-        'movement_count' => (int)$r['movement_count'],
-        'version_token' => row_version_token([
-            (int)$r['product_id'],
-            $r['sku'],
-            $r['variant_name'],
-            $r['price'] !== null ? number_format((float)$r['price'], 2, '.', '') : null,
-            (bool)$r['is_active'],
-        ]),
-    ], $varRows);
+    $varStmt = $pdo->prepare($varSql);
+    $varStmt->execute($joinParams);
+    $varRows = $varStmt->fetchAll();
+
+    $branchStocksByVariant = [];
+    if ($hasBranch && $includeBranchBreakdown) {
+        $bdWhere = ['im.branch_id IS NOT NULL'];
+        if ($hasTestCol) {
+            $bdWhere[] = 'im.is_test_data = 0';
+        }
+        $bdSql = 'SELECT im.variant_id, im.branch_id, COALESCE(SUM(im.qty_change), 0) AS qty
+                  FROM inventory_movement im
+                  WHERE ' . implode(' AND ', $bdWhere) . '
+                  GROUP BY im.variant_id, im.branch_id';
+        foreach ($pdo->query($bdSql)->fetchAll() as $brRow) {
+            $vid = (int)$brRow['variant_id'];
+            $bid = (string)$brRow['branch_id'];
+            $branchStocksByVariant[$vid][$bid] = (int)$brRow['qty'];
+        }
+    }
+
+    $variants = array_map(function ($r) use ($hasBranch, $includeBranchBreakdown, $branchStocksByVariant) {
+        $vid = (int)$r['variant_id'];
+        $item = [
+            'variant_id' => $vid,
+            'product_id' => (int)$r['product_id'],
+            'product_code' => $r['product_code'],
+            'product_name' => $r['product_name'],
+            'category_id' => (int)$r['category_id'],
+            'category_name' => $r['category_name'],
+            'sku' => $r['sku'],
+            'variant_name' => $r['variant_name'],
+            'price' => $r['price'] !== null ? (float)$r['price'] : null,
+            'is_active' => (bool)$r['is_active'],
+            'photo_url' => $r['photo_url'] !== null && $r['photo_url'] !== '' ? (string)$r['photo_url'] : null,
+            'stock_qty' => (int)$r['stock_qty'],
+            'movement_count' => (int)$r['movement_count'],
+            'version_token' => row_version_token([
+                (int)$r['product_id'],
+                $r['sku'],
+                $r['variant_name'],
+                $r['price'] !== null ? number_format((float)$r['price'], 2, '.', '') : null,
+                (bool)$r['is_active'],
+            ]),
+        ];
+        if ($hasBranch && $includeBranchBreakdown) {
+            $item['branch_stocks'] = (object)($branchStocksByVariant[$vid] ?? []);
+        }
+        return $item;
+    }, $varRows);
 
     return [
         'categories' => $categories,
@@ -248,8 +290,9 @@ function catalog_snapshot(): array {
 }
 
 function handle_catalog(): never {
-    requireUser();
-    ok(catalog_snapshot());
+    $user = requireUser();
+    $branchId = resolve_read_branch_id($user, $_GET['branch_id'] ?? null);
+    ok(catalog_snapshot($branchId, $user['role'] === 'owner'));
 }
 
 function handle_product_save(): never {
@@ -262,6 +305,7 @@ function handle_product_save(): never {
     if (!$catId || $catId < 1) fail('Select a valid category.');
     $desc = str_field($in, 'description', 255, false, 'Description');
     $expectedVersion = str_field($in, 'expected_version', 32, false, 'Version token');
+    $viewBranchId = resolve_catalog_view_branch($actor, $in);
 
     try {
         $savedId = tx(function (PDO $pdo) use ($actor, $id, $code, $name, $catId, $desc, $expectedVersion) {
@@ -300,17 +344,13 @@ function handle_product_save(): never {
         throw $e;
     }
 
-    ok(['product_id' => $savedId] + catalog_snapshot());
+    ok(['product_id' => $savedId] + catalog_snapshot($viewBranchId, true));
 }
 
-/**
- * Handles multipart/form-data upload of a main product photo (JPG, PNG, WebP up to 2 MB).
- * Owner-authorized: validates real MIME type and image dimensions on the server, stores the
- * image file in persistent storage, and saves only the public URL in product.photo_url.
- */
 function handle_product_photo_upload(): never {
     $actor = requireOwner();
     require_product_photo_column();
+    $viewBranchId = resolve_catalog_view_branch($actor);
 
     $productId = int_value($_POST['product_id'] ?? null);
     if (!$productId || $productId < 1) fail('Invalid product ID for photo upload.');
@@ -340,15 +380,16 @@ function handle_product_photo_upload(): never {
     ok([
         'product_id' => $productId,
         'photo_url' => $photoUrl,
-    ] + catalog_snapshot());
+    ] + catalog_snapshot($viewBranchId, true));
 }
 
-/** Removes a main product's photo from MySQL and deletes the local image file. */
 function handle_product_photo_delete(): never {
     $actor = requireOwner();
     require_product_photo_column();
+    $in = body();
+    $viewBranchId = resolve_catalog_view_branch($actor, $in);
 
-    $productId = int_value(body()['product_id'] ?? null);
+    $productId = int_value($in['product_id'] ?? null);
     if (!$productId || $productId < 1) fail('Invalid product ID.');
 
     $pdo = db();
@@ -369,17 +410,13 @@ function handle_product_photo_delete(): never {
     ok([
         'product_id' => $productId,
         'photo_url' => null,
-    ] + catalog_snapshot());
+    ] + catalog_snapshot($viewBranchId, true));
 }
 
-/**
- * Handles multipart/form-data upload of a specific variant / SKU photo (JPG, PNG, WebP up to 2 MB).
- * Owner-authorized: associates the uploaded file strictly with variant_id (`var-{variant_id}-{16hex}.{ext}`)
- * and saves only the public URL in product_variant.photo_url.
- */
 function handle_variant_photo_upload(): never {
     $actor = requireOwner();
     require_variant_photo_column();
+    $viewBranchId = resolve_catalog_view_branch($actor);
 
     $variantId = int_value($_POST['variant_id'] ?? null);
     if (!$variantId || $variantId < 1) fail('Invalid variant ID for photo upload.');
@@ -409,15 +446,16 @@ function handle_variant_photo_upload(): never {
     ok([
         'variant_id' => $variantId,
         'photo_url' => $photoUrl,
-    ] + catalog_snapshot());
+    ] + catalog_snapshot($viewBranchId, true));
 }
 
-/** Removes a specific variant's photo from MySQL and deletes its local image file. */
 function handle_variant_photo_delete(): never {
     $actor = requireOwner();
     require_variant_photo_column();
+    $in = body();
+    $viewBranchId = resolve_catalog_view_branch($actor, $in);
 
-    $variantId = int_value(body()['variant_id'] ?? null);
+    $variantId = int_value($in['variant_id'] ?? null);
     if (!$variantId || $variantId < 1) fail('Invalid variant ID.');
 
     $pdo = db();
@@ -438,7 +476,7 @@ function handle_variant_photo_delete(): never {
     ok([
         'variant_id' => $variantId,
         'photo_url' => null,
-    ] + catalog_snapshot());
+    ] + catalog_snapshot($viewBranchId, true));
 }
 
 function handle_variant_save(): never {
@@ -451,6 +489,7 @@ function handle_variant_save(): never {
     $variantName = str_field($in, 'variant_name', 100, true, 'Variant name');
     $isActive = !empty($in['is_active']) ? 1 : 0;
     $expectedVersion = str_field($in, 'expected_version', 32, false, 'Version token');
+    $viewBranchId = resolve_catalog_view_branch($actor, $in);
 
     $rawPrice = $in['price'] ?? null;
     $price = ($rawPrice === null || $rawPrice === '') ? null : round((float)$rawPrice, 2);
@@ -495,7 +534,7 @@ function handle_variant_save(): never {
         throw $e;
     }
 
-    ok(['variant_id' => $savedId] + catalog_snapshot());
+    ok(['variant_id' => $savedId] + catalog_snapshot($viewBranchId, true));
 }
 
 function handle_variant_toggle(): never {
@@ -504,6 +543,7 @@ function handle_variant_toggle(): never {
     $id = int_value($in['variant_id'] ?? null);
     if (!$id || $id < 1) fail('Invalid variant.');
     $isActive = !empty($in['is_active']) ? 1 : 0;
+    $viewBranchId = resolve_catalog_view_branch($actor, $in);
 
     tx(function (PDO $pdo) use ($actor, $id, $isActive) {
         $row = $pdo->prepare('SELECT variant_id, sku, variant_name, price FROM product_variant WHERE variant_id = ? FOR UPDATE');
@@ -520,20 +560,54 @@ function handle_variant_toggle(): never {
         record_audit($actor, 'variant_toggle', 'product_variant', $id, "$verb SKU {$v['sku']} ({$v['variant_name']})", $pdo);
     });
 
-    ok(['variant_id' => $id] + catalog_snapshot());
+    ok(['variant_id' => $id] + catalog_snapshot($viewBranchId, true));
 }
 
-function list_movements(int $limit = 300): array {
-    $sql = 'SELECT im.movement_id, im.variant_id, pv.sku, pv.variant_name, p.product_id, p.product_name,
+function list_movements(int $limit = 300, ?int $branchId = null, string $testMode = 'live'): array {
+    $pdo = db();
+    $hasBranch = branch_feature_ready();
+    $hasTestCol = movement_has_test_data_column();
+    $safeLimit = max(1, min(1000, $limit));
+
+    $where = [];
+    $params = [];
+    if ($hasTestCol) {
+        if ($testMode === 'only') {
+            $where[] = 'im.is_test_data = 1';
+        } else {
+            $where[] = 'im.is_test_data = 0';
+        }
+    }
+    if ($hasBranch) {
+        if ($branchId !== null) {
+            $where[] = 'im.branch_id = ?';
+            $params[] = $branchId;
+        } elseif ($testMode !== 'only') {
+            $where[] = 'im.branch_id IS NOT NULL';
+        }
+    }
+    $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+
+    $branchCols = $hasBranch ? ', im.branch_id, b.branch_code, b.branch_name' : '';
+    $branchJoin = $hasBranch ? 'LEFT JOIN branch b ON b.branch_id = im.branch_id' : '';
+    $testCol = $hasTestCol ? ', im.is_test_data' : '';
+
+    $sql = "SELECT im.movement_id, im.variant_id, pv.sku, pv.variant_name, p.product_id, p.product_name,
                    im.employee_id, e.full_name AS employee_name, im.sale_item_id,
-                   im.movement_date, im.movement_type, im.qty_change, im.remarks
+                   im.movement_date, im.movement_type, im.qty_change, im.remarks$branchCols$testCol
             FROM inventory_movement im
             JOIN product_variant pv ON pv.variant_id = im.variant_id
             JOIN product p ON p.product_id = pv.product_id
             JOIN employee e ON e.employee_id = im.employee_id
+            $branchJoin
+            $whereSql
             ORDER BY im.movement_date DESC, im.movement_id DESC
-            LIMIT ' . max(1, min(1000, $limit));
-    $rows = db()->query($sql)->fetchAll();
+            LIMIT $safeLimit";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll();
+
     return array_map(fn($r) => [
         'movement_id' => (int)$r['movement_id'],
         'variant_id' => (int)$r['variant_id'],
@@ -543,17 +617,23 @@ function list_movements(int $limit = 300): array {
         'product_name' => $r['product_name'],
         'employee_id' => (int)$r['employee_id'],
         'employee_name' => $r['employee_name'],
+        'branch_id' => isset($r['branch_id']) && $r['branch_id'] !== null ? (int)$r['branch_id'] : null,
+        'branch_code' => $r['branch_code'] ?? null,
+        'branch_name' => $r['branch_name'] ?? null,
         'sale_item_id' => $r['sale_item_id'] !== null ? (int)$r['sale_item_id'] : null,
         'movement_date' => $r['movement_date'],
         'movement_type' => $r['movement_type'],
         'qty_change' => (int)$r['qty_change'],
         'remarks' => $r['remarks'],
+        'is_test_data' => isset($r['is_test_data']) ? (bool)$r['is_test_data'] : false,
     ], $rows);
 }
 
 function handle_movements(): never {
-    requireUser();
-    ok(['movements' => list_movements()]);
+    $user = requireUser();
+    $testMode = resolve_test_data_mode($user, $_GET['test_data'] ?? 'live', false);
+    $branchId = resolve_read_branch_id($user, $_GET['branch_id'] ?? null);
+    ok(['movements' => list_movements(300, $branchId, $testMode)]);
 }
 
 function handle_movement_create(): never {
@@ -582,32 +662,59 @@ function handle_movement_create(): never {
 
     $remarks = str_field($in, 'remarks', 255, in_array($type, ['waste', 'adjustment'], true), 'Reason / remarks');
 
-    $movementId = tx(function (PDO $pdo) use ($user, $variantId, $type, $qtyChange, $remarks) {
+    $hasBranch = branch_feature_ready();
+    $hasTestCol = movement_has_test_data_column();
+    $branchId = resolve_write_branch_id($user, $in['branch_id'] ?? null);
+    $branchInfo = $branchId ? find_branch($branchId, true) : null;
+    $viewBranchId = $user['role'] === 'owner'
+        ? resolve_read_branch_id($user, $in['view_branch_id'] ?? $_GET['branch_id'] ?? $branchId)
+        : $branchId;
+
+    $movementId = tx(function (PDO $pdo) use ($user, $variantId, $type, $qtyChange, $remarks, $hasBranch, $hasTestCol, $branchId, $branchInfo) {
         // Row-level lock on the variant serializes concurrent stock deductions safely.
         $lockVar = $pdo->prepare('SELECT variant_id, sku, variant_name FROM product_variant WHERE variant_id = ? FOR UPDATE');
         $lockVar->execute([$variantId]);
         $variant = $lockVar->fetch();
         if (!$variant) fail('Product variant not found.', 404);
 
-        $chk = $pdo->prepare('SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?');
-        $chk->execute([$variantId]);
+        $chkWhere = ['variant_id = ?'];
+        $chkParams = [$variantId];
+        if ($hasBranch && $branchId !== null) {
+            $chkWhere[] = 'branch_id = ?';
+            $chkParams[] = $branchId;
+        }
+        if ($hasTestCol) {
+            $chkWhere[] = 'is_test_data = 0';
+        }
+        $chk = $pdo->prepare('SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE ' . implode(' AND ', $chkWhere));
+        $chk->execute($chkParams);
         $currentStock = (int)$chk->fetchColumn();
         if ($currentStock + $qtyChange < 0) {
-            fail("Insufficient stock for this deduction. Current stock is $currentStock.");
+            $loc = $branchInfo ? " at {$branchInfo['branch_name']}" : '';
+            fail("Insufficient stock{$loc} for this deduction. Current stock is $currentStock.");
         }
 
-        $stmt = $pdo->prepare('INSERT INTO inventory_movement (variant_id, employee_id, sale_item_id, movement_date, movement_type, qty_change, remarks) VALUES (?, ?, NULL, ?, ?, ?, ?)');
-        $stmt->execute([$variantId, $user['employee_id'], now_sql(), $type, $qtyChange, $remarks]);
+        if ($hasBranch && $hasTestCol) {
+            $stmt = $pdo->prepare('INSERT INTO inventory_movement (variant_id, employee_id, branch_id, sale_item_id, movement_date, movement_type, qty_change, remarks, is_test_data) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 0)');
+            $stmt->execute([$variantId, $user['employee_id'], $branchId, now_sql(), $type, $qtyChange, $remarks]);
+        } elseif ($hasBranch) {
+            $stmt = $pdo->prepare('INSERT INTO inventory_movement (variant_id, employee_id, branch_id, sale_item_id, movement_date, movement_type, qty_change, remarks) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)');
+            $stmt->execute([$variantId, $user['employee_id'], $branchId, now_sql(), $type, $qtyChange, $remarks]);
+        } else {
+            $stmt = $pdo->prepare('INSERT INTO inventory_movement (variant_id, employee_id, sale_item_id, movement_date, movement_type, qty_change, remarks) VALUES (?, ?, NULL, ?, ?, ?, ?)');
+            $stmt->execute([$variantId, $user['employee_id'], now_sql(), $type, $qtyChange, $remarks]);
+        }
         $newId = (int)$pdo->lastInsertId();
 
         $signed = $qtyChange > 0 ? "+$qtyChange" : (string)$qtyChange;
         $note = $remarks ? " — $remarks" : '';
-        record_audit($user, 'inventory_movement', 'inventory_movement', $newId, ucfirst($type) . " $signed for SKU {$variant['sku']}{$note}", $pdo);
+        $branchTag = $branchInfo ? " [{$branchInfo['branch_code']}]" : '';
+        record_audit($user, 'inventory_movement', 'inventory_movement', $newId, ucfirst($type) . " $signed for SKU {$variant['sku']}{$branchTag}{$note}", $pdo, $branchId);
         return $newId;
     });
 
     ok([
         'movement_id' => $movementId,
-        'movements' => list_movements(),
-    ] + catalog_snapshot(), 201);
+        'movements' => list_movements(300, $viewBranchId, 'live'),
+    ] + catalog_snapshot($viewBranchId, $user['role'] === 'owner'), 201);
 }

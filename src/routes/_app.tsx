@@ -9,11 +9,14 @@ import {
 import {
   AlertTriangle,
   Bell,
+  Building2,
   ChevronDown,
   ClipboardList,
   History,
   LayoutDashboard,
+  Loader2,
   LogOut,
+  MapPin,
   Menu,
   Plus,
   RefreshCw,
@@ -37,6 +40,13 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -58,7 +68,15 @@ export const Route = createFileRoute('/_app')({
 })
 
 function AppLayout() {
-  const { ready, user, settings, signOut } = useSweetSync()
+  const {
+    ready,
+    user,
+    settings,
+    branchEnabled,
+    branchUnassigned,
+    refreshData,
+    signOut,
+  } = useSweetSync()
   const navigate = useNavigate()
   const location = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -88,8 +106,13 @@ function AppLayout() {
     void navigate({ to: '/', replace: true })
   }
 
+  const showUnassignedBlocker =
+    branchEnabled && branchUnassigned && user.role !== 'owner'
+
   const ownerOnlyBlocked =
-    findNavItem(location.pathname)?.ownerOnly && user.role !== 'owner'
+    !showUnassignedBlocker &&
+    findNavItem(location.pathname)?.ownerOnly &&
+    user.role !== 'owner'
 
   return (
     <div className="flex min-h-screen bg-background">
@@ -101,7 +124,10 @@ function AppLayout() {
       </a>
       <aside className="sticky top-0 hidden h-screen w-[284px] shrink-0 flex-col bg-gradient-burgundy text-sidebar-foreground lg:flex print:hidden">
         <div className="px-6 pb-5 pt-7">
-          <Link to="/dashboard" aria-label="SweetSync dashboard">
+          <Link
+            to={showUnassignedBlocker ? '/dashboard' : '/dashboard'}
+            aria-label="SweetSync dashboard"
+          >
             <BrandLockup
               variant="dark"
               subtitle={settings.name}
@@ -109,24 +135,38 @@ function AppLayout() {
             />
           </Link>
         </div>
-        <div className="px-5 pb-3">
-          <Button
-            asChild
-            size="lg"
-            className="h-12 w-full bg-sidebar-primary text-[15px] font-semibold text-sidebar-primary-foreground shadow-sm hover:bg-sidebar-primary/90"
-          >
-            <Link to="/sale/new">
-              <Plus className="h-5 w-5" /> Record New Sale
-            </Link>
-          </Button>
-        </div>
-        <SidebarNav user={user} />
-        <SidebarAccount user={user} onSignOut={handleSignOut} />
+        {!showUnassignedBlocker ? (
+          <>
+            <div className="px-5 pb-3">
+              <Button
+                asChild
+                size="lg"
+                className="h-12 w-full bg-sidebar-primary text-[15px] font-semibold text-sidebar-primary-foreground shadow-sm hover:bg-sidebar-primary/90"
+              >
+                <Link to="/sale/new">
+                  <Plus className="h-5 w-5" /> Record New Sale
+                </Link>
+              </Button>
+            </div>
+            <SidebarNav user={user} />
+          </>
+        ) : (
+          <div className="flex-1 px-6 py-4 text-[13px] text-sidebar-foreground/75">
+            Waiting for branch assignment before counter features become
+            available.
+          </div>
+        )}
+        <SidebarAccount
+          user={user}
+          branchEnabled={branchEnabled}
+          onSignOut={handleSignOut}
+        />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
           user={user}
+          showUnassignedBlocker={showUnassignedBlocker}
           onOpenMenu={() => setMenuOpen(true)}
           onSignOut={handleSignOut}
         />
@@ -135,7 +175,12 @@ function AppLayout() {
           tabIndex={-1}
           className="min-w-0 flex-1 px-3.5 pb-[calc(6.75rem+env(safe-area-inset-bottom))] pt-4 focus:outline-none sm:px-6 sm:pt-6 lg:px-9 lg:pb-12 print:p-0"
         >
-          {ownerOnlyBlocked ? (
+          {showUnassignedBlocker ? (
+            <BranchUnassigned
+              onRefresh={() => refreshData()}
+              onSignOut={handleSignOut}
+            />
+          ) : ownerOnlyBlocked ? (
             <OwnerOnly />
           ) : (
             <AppErrorBoundary key={location.pathname}>
@@ -145,7 +190,9 @@ function AppLayout() {
         </main>
       </div>
 
-      <MobileNav onOpenMenu={() => setMenuOpen(true)} />
+      {!showUnassignedBlocker ? (
+        <MobileNav onOpenMenu={() => setMenuOpen(true)} />
+      ) : null}
 
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
         <SheetContent
@@ -165,8 +212,18 @@ function AppLayout() {
               />
             </Link>
           </SheetHeader>
-          <SidebarNav user={user} onNavigate={() => setMenuOpen(false)} />
-          <SidebarAccount user={user} onSignOut={handleSignOut} />
+          {!showUnassignedBlocker ? (
+            <SidebarNav user={user} onNavigate={() => setMenuOpen(false)} />
+          ) : (
+            <div className="flex-1 px-6 py-4 text-[13px] text-sidebar-foreground/75">
+              Waiting for branch assignment from an Owner account.
+            </div>
+          )}
+          <SidebarAccount
+            user={user}
+            branchEnabled={branchEnabled}
+            onSignOut={handleSignOut}
+          />
         </SheetContent>
       </Sheet>
     </div>
@@ -249,11 +306,21 @@ function SidebarLink({
 
 function SidebarAccount({
   user,
+  branchEnabled,
   onSignOut,
 }: {
   user: SessionUser
+  branchEnabled: boolean
   onSignOut: () => void
 }) {
+  const roleBranchLabel =
+    user.role === 'owner'
+      ? branchEnabled
+        ? 'Owner · All Branches'
+        : 'Owner / Admin'
+      : branchEnabled
+        ? `Staff · ${user.branchName ?? 'Unassigned'}`
+        : 'Staff'
   return (
     <div className="border-t border-sidebar-border/60 p-4">
       <div className="flex items-center gap-3 rounded-xl bg-sidebar-accent/55 px-3 py-2.5">
@@ -262,9 +329,9 @@ function SidebarAccount({
         </div>
         <div className="min-w-0 flex-1">
           <p className="truncate text-[14px] font-semibold">{user.name}</p>
-          <p className="flex items-center gap-1.5 text-[12px] text-sidebar-foreground/65">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {user.role === 'owner' ? 'Owner / Admin' : 'Staff'}
+          <p className="flex items-center gap-1.5 truncate text-[12px] text-sidebar-foreground/65">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{roleBranchLabel}</span>
           </p>
         </div>
         <button
@@ -282,16 +349,27 @@ function SidebarAccount({
 
 function TopBar({
   user,
+  showUnassignedBlocker,
   onOpenMenu,
   onSignOut,
 }: {
   user: SessionUser
+  showUnassignedBlocker: boolean
   onOpenMenu: () => void
   onSignOut: () => void
 }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const { variants, sales, getVariantThreshold } = useSweetSync()
+  const {
+    variants,
+    sales,
+    getVariantThreshold,
+    branchEnabled,
+    branchSwitching,
+    branches,
+    activeBranchId,
+    setActiveBranchId,
+  } = useSweetSync()
   const current = findNavItem(location.pathname)
   const lowStock = variants.filter(
     (v) => v.is_active && v.stock_qty <= getVariantThreshold(v.variant_id),
@@ -311,70 +389,117 @@ function TopBar({
       </button>
       <div className="min-w-0 flex-1">
         <p className="truncate text-[16px] font-semibold leading-tight sm:text-[17px]">
-          {current?.label ?? 'SweetSync'}
+          {showUnassignedBlocker
+            ? 'Branch Assignment Required'
+            : (current?.label ?? 'SweetSync')}
         </p>
       </div>
 
-      <Popover>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            aria-label={`Notifications (${alertCount})`}
-            className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:text-foreground sm:h-10.5 sm:w-10.5"
-          >
-            <Bell className="h-5 w-5" />
-            {alertCount ? (
-              <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10.5px] font-bold text-primary-foreground">
-                {alertCount}
-              </span>
-            ) : null}
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className="w-[min(22rem,calc(100vw-1.5rem))] p-0"
-        >
-          <div className="border-b px-4 py-3.5">
-            <p className="text-[14.5px] font-semibold">Notifications</p>
+      {branchEnabled && !showUnassignedBlocker ? (
+        user.role === 'owner' ? (
+          <div className="flex items-center gap-1.5">
+            <Select
+              value={String(activeBranchId)}
+              onValueChange={(value) =>
+                void setActiveBranchId(value === 'all' ? 'all' : Number(value))
+              }
+              disabled={branchSwitching}
+            >
+              <SelectTrigger
+                aria-label="Active branch filter"
+                className="h-9 w-[142px] rounded-full bg-card px-3 text-[12.5px] font-medium sm:h-10 sm:w-[190px] sm:text-[13.5px]"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {branchSwitching ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                  ) : (
+                    <Building2 className="h-3.5 w-3.5 shrink-0 text-primary" />
+                  )}
+                  <SelectValue placeholder="Branch" />
+                </span>
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="all">All Branches</SelectItem>
+                {branches.map((b) => (
+                  <SelectItem key={b.branch_id} value={String(b.branch_id)}>
+                    {b.branch_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          {alertCount === 0 ? (
-            <div className="px-4 py-7 text-center">
-              <p className="text-[14px] font-medium">
-                You&apos;re all caught up
-              </p>
-              <p className="mt-1 text-[12.5px] text-muted-foreground">
-                New low-stock and draft transaction alerts will appear here.
-              </p>
-            </div>
-          ) : (
-            <ul className="max-h-88 divide-y overflow-y-auto">
-              {pending.length ? (
-                <li className="px-4 py-3.5">
-                  <p className="text-[13.5px] font-medium">
-                    {pending.length} draft / pending sale
-                    {pending.length === 1 ? '' : 's'}
-                  </p>
-                  <p className="text-[12.5px] text-muted-foreground">
-                    Awaiting completion in Sales History
-                  </p>
-                </li>
+        ) : (
+          <span className="inline-flex h-9 max-w-[175px] items-center gap-1.5 rounded-full border bg-card px-3 text-[12.5px] font-medium text-foreground sm:h-10 sm:max-w-none sm:text-[13.5px]">
+            <MapPin className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <span className="truncate">
+              {user.branchName ?? user.branchCode ?? 'Assigned branch'}
+            </span>
+          </span>
+        )
+      ) : null}
+
+      {!showUnassignedBlocker ? (
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={`Notifications (${alertCount})`}
+              className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground transition-colors hover:text-foreground sm:h-10.5 sm:w-10.5"
+            >
+              <Bell className="h-5 w-5" />
+              {alertCount ? (
+                <span className="absolute -right-0.5 -top-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10.5px] font-bold text-primary-foreground">
+                  {alertCount}
+                </span>
               ) : null}
-              {lowStock.slice(0, 12).map((variant) => (
-                <li key={variant.variant_id} className="px-4 py-3.5">
-                  <p className="text-[13.5px] font-medium">
-                    {variant.product_name} · {variant.variant_name}
-                  </p>
-                  <p className="text-[12px] text-muted-foreground">
-                    {variant.stock_qty <= 0
-                      ? 'Out of stock · record production or restock'
-                      : `Only ${variant.stock_qty} left · threshold ${getVariantThreshold(variant.variant_id)}`}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </PopoverContent>
-      </Popover>
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-[min(22rem,calc(100vw-1.5rem))] p-0"
+          >
+            <div className="border-b px-4 py-3.5">
+              <p className="text-[14.5px] font-semibold">Notifications</p>
+            </div>
+            {alertCount === 0 ? (
+              <div className="px-4 py-7 text-center">
+                <p className="text-[14px] font-medium">
+                  You&apos;re all caught up
+                </p>
+                <p className="mt-1 text-[12.5px] text-muted-foreground">
+                  New low-stock and draft transaction alerts will appear here.
+                </p>
+              </div>
+            ) : (
+              <ul className="max-h-88 divide-y overflow-y-auto">
+                {pending.length ? (
+                  <li className="px-4 py-3.5">
+                    <p className="text-[13.5px] font-medium">
+                      {pending.length} draft / pending sale
+                      {pending.length === 1 ? '' : 's'}
+                    </p>
+                    <p className="text-[12.5px] text-muted-foreground">
+                      Awaiting completion in Sales History
+                    </p>
+                  </li>
+                ) : null}
+                {lowStock.slice(0, 12).map((variant) => (
+                  <li key={variant.variant_id} className="px-4 py-3.5">
+                    <p className="text-[13.5px] font-medium">
+                      {variant.product_name} · {variant.variant_name}
+                    </p>
+                    <p className="text-[12px] text-muted-foreground">
+                      {variant.stock_qty <= 0
+                        ? 'Out of stock · record production or restock'
+                        : `Only ${variant.stock_qty} left · threshold ${getVariantThreshold(variant.variant_id)}`}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </PopoverContent>
+        </Popover>
+      ) : null}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -396,24 +521,37 @@ function TopBar({
             <p className="text-[14px] font-semibold">{user.name}</p>
             <p className="text-[12.5px] text-muted-foreground">
               @{user.username}
+              {branchEnabled
+                ? ` · ${
+                    user.role === 'owner'
+                      ? 'All Branches'
+                      : (user.branchName ?? 'Unassigned')
+                  }`
+                : ''}
             </p>
           </div>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => void navigate({ to: '/settings' })}>
-            <Settings /> Profile &amp; settings
-          </DropdownMenuItem>
-          {user.role === 'owner' ? (
+          {!showUnassignedBlocker ? (
             <>
+              <DropdownMenuSeparator />
               <DropdownMenuItem
-                onSelect={() => void navigate({ to: '/users' })}
+                onSelect={() => void navigate({ to: '/settings' })}
               >
-                <Users /> Users &amp; roles
+                <Settings /> Profile &amp; settings
               </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => void navigate({ to: '/audit-log' })}
-              >
-                <ClipboardList /> Audit log
-              </DropdownMenuItem>
+              {user.role === 'owner' ? (
+                <>
+                  <DropdownMenuItem
+                    onSelect={() => void navigate({ to: '/users' })}
+                  >
+                    <Users /> Users &amp; roles
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => void navigate({ to: '/audit-log' })}
+                  >
+                    <ClipboardList /> Audit log
+                  </DropdownMenuItem>
+                </>
+              ) : null}
             </>
           ) : null}
           <DropdownMenuSeparator />
@@ -466,6 +604,56 @@ function MobileNav({ onOpenMenu }: { onOpenMenu: () => void }) {
         </button>
       </div>
     </nav>
+  )
+}
+
+function BranchUnassigned({
+  onRefresh,
+  onSignOut,
+}: {
+  onRefresh: () => Promise<void>
+  onSignOut: () => void
+}) {
+  const [refreshing, setRefreshing] = useState(false)
+
+  const handleRefresh = async () => {
+    setRefreshing(true)
+    try {
+      await onRefresh()
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto mt-16 max-w-md rounded-xl border bg-card p-8 text-center shadow-sm">
+      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-warning-soft text-warning">
+        <MapPin className="h-6 w-6" />
+      </span>
+      <h1 className="mt-4 text-xl font-semibold">No Branch Assigned Yet</h1>
+      <p className="mt-2 text-[14px] text-muted-foreground">
+        Your staff account has not been assigned to <strong>Cabiao Branch</strong>{' '}
+        or <strong>Pampanga Branch</strong> yet. Ask the Owner / Admin to assign
+        your branch under <strong>Users &amp; Roles</strong>, then click Refresh.
+      </p>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <Button
+          type="button"
+          onClick={() => void handleRefresh()}
+          disabled={refreshing}
+        >
+          {refreshing ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <RefreshCw className="h-4 w-4" />
+          )}
+          Refresh
+        </Button>
+        <Button type="button" variant="outline" onClick={onSignOut}>
+          <LogOut className="h-4 w-4" /> Sign out
+        </Button>
+      </div>
+    </div>
   )
 }
 

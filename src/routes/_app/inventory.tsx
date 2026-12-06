@@ -8,8 +8,10 @@ import {
   Download,
   History,
   Loader2,
+  MapPin,
   PackagePlus,
   PackageX,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -21,6 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -53,9 +56,12 @@ import {
   StatTile,
   StockPill,
 } from '@/components/sweetsync/parts'
+import { api, type BranchFilter } from '@/lib/api'
 import { downloadCsv } from '@/lib/csv'
 import {
   MOVEMENT_TYPE_LABELS,
+  type DbBranch,
+  type DbInventoryMovement,
   type DbProductVariant,
   type MovementType,
 } from '@/lib/fixtures'
@@ -80,6 +86,9 @@ const MOVE_PAGE_SIZE = 15
 function InventoryPage() {
   const {
     user,
+    branchEnabled,
+    branches,
+    activeBranchId,
     categories,
     products,
     variants,
@@ -91,6 +100,8 @@ function InventoryPage() {
   } = useSweetSync()
 
   const isOwner = user?.role === 'owner'
+  const showBranchBreakdown =
+    branchEnabled && isOwner && activeBranchId === 'all' && branches.length > 0
   const [stockQuery, setStockQuery] = useState('')
   const [categoryId, setCategoryId] = useState<string>('all')
   const [stockFilter, setStockFilter] = useState<StockFilter>('all')
@@ -103,6 +114,13 @@ function InventoryPage() {
   const [moveDateFrom, setMoveDateFrom] = useState('')
   const [moveDateTo, setMoveDateTo] = useState('')
   const [movePage, setMovePage] = useState(1)
+
+  const [showArchivedMovements, setShowArchivedMovements] = useState(false)
+  const [archivedMovements, setArchivedMovements] = useState<
+    DbInventoryMovement[]
+  >([])
+  const [archivedMovLoading, setArchivedMovLoading] = useState(false)
+  const [archivedMovError, setArchivedMovError] = useState<string | null>(null)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [modalPreset, setModalPreset] = useState<ModalPreset>('restock')
@@ -211,6 +229,9 @@ function InventoryPage() {
         'Category',
         'Selling Price',
         'On Hand',
+        ...(showBranchBreakdown
+          ? branches.map((b) => `${b.branch_name} Stock`)
+          : []),
         'Low-Stock Threshold',
         'Movements',
         'Status',
@@ -223,12 +244,72 @@ function InventoryPage() {
         v.category_name,
         v.price ?? '',
         v.stock_qty,
+        ...(showBranchBreakdown
+          ? branches.map((b) => v.branch_stocks?.[b.branch_id] ?? 0)
+          : []),
         getVariantThreshold(v.variant_id),
         v.movement_count,
         v.is_active ? 'Active' : 'Archived',
       ]),
     )
     toast.success(`Exported ${filteredVariants.length} inventory SKUs to CSV.`)
+  }
+
+  const exportMovementsCsv = () => {
+    downloadCsv(
+      `sweetsync-movements-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        'Date & Time',
+        ...(branchEnabled ? ['Branch'] : []),
+        'SKU',
+        'Product',
+        'Variant',
+        'Movement Type',
+        'Qty Change',
+        'Remarks',
+        'Recorded By',
+      ],
+      filteredMovements.map((m) => [
+        formatDateTime(m.movement_date),
+        ...(branchEnabled
+          ? [m.branch_name ?? m.branch_code ?? 'Unassigned']
+          : []),
+        m.sku,
+        m.product_name,
+        m.variant_name,
+        MOVEMENT_TYPE_LABELS[m.movement_type] ?? m.movement_type,
+        m.qty_change,
+        m.remarks ?? '',
+        m.employee_name,
+      ]),
+    )
+    toast.success(
+      `Exported ${filteredMovements.length} stock movement records to CSV.`,
+    )
+  }
+
+  const fetchArchivedMovements = async () => {
+    setArchivedMovLoading(true)
+    setArchivedMovError(null)
+    try {
+      const res = await api.movements({ branch_id: 'all', test_data: 'only' })
+      setArchivedMovements(res.movements)
+    } catch (err) {
+      setArchivedMovError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load archived test movements.',
+      )
+    } finally {
+      setArchivedMovLoading(false)
+    }
+  }
+
+  const toggleArchivedMovements = (checked: boolean) => {
+    setShowArchivedMovements(checked)
+    if (checked) {
+      void fetchArchivedMovements()
+    }
   }
 
   const openMovementModal = (
@@ -462,6 +543,19 @@ function InventoryPage() {
                             )}
                             className="mt-2 h-2"
                           />
+                          {showBranchBreakdown ? (
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {branches.map((b) => (
+                                <span
+                                  key={b.branch_id}
+                                  className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground"
+                                >
+                                  {b.branch_code}:{' '}
+                                  {variant.branch_stocks?.[b.branch_id] ?? 0}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
                         </TableCell>
                         <TableCell className="text-center">
                           <button
@@ -613,6 +707,17 @@ function InventoryPage() {
                   Clear filters
                 </Button>
               )}
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="sm:ml-auto"
+                disabled={!filteredMovements.length}
+                onClick={exportMovementsCsv}
+              >
+                <Download className="h-3.5 w-3.5" /> Export Movements CSV
+              </Button>
             </div>
 
             {filteredMovements.length === 0 ? (
@@ -650,7 +755,14 @@ function InventoryPage() {
                     return (
                       <TableRow key={m.movement_id}>
                         <TableCell className="pl-5 text-[13.5px]">
-                          {formatDateTime(m.movement_date)}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>{formatDateTime(m.movement_date)}</span>
+                            {showBranchBreakdown && m.branch_code ? (
+                              <span className="rounded border bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-foreground">
+                                {m.branch_code}
+                              </span>
+                            ) : null}
+                          </div>
                         </TableCell>
                         <TableCell>
                           <p className="font-semibold">{m.product_name}</p>
@@ -703,6 +815,136 @@ function InventoryPage() {
               onPageChange={setMovePage}
             />
           </div>
+
+          {isOwner && branchEnabled ? (
+            <section
+              aria-label="Archived and test inventory movements"
+              className="mt-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed bg-muted/30 px-4 py-3">
+                <div>
+                  <p className="text-[13.5px] font-semibold">
+                    Archived &amp; Xendit Test Movements (Owner Read-Only)
+                  </p>
+                  <p className="text-[12px] text-muted-foreground">
+                    Off by default. Preserved historical test stock movements
+                    and Xendit Test Mode deductions never affect live branch
+                    stock totals.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  {showArchivedMovements ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={archivedMovLoading}
+                      onClick={() => void fetchArchivedMovements()}
+                    >
+                      {archivedMovLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      Refresh
+                    </Button>
+                  ) : null}
+                  <label className="flex items-center gap-2 text-[13px] font-medium">
+                    <Switch
+                      checked={showArchivedMovements}
+                      onCheckedChange={toggleArchivedMovements}
+                    />
+                    View archived test movements
+                  </label>
+                </div>
+              </div>
+
+              {showArchivedMovements ? (
+                <div className="overflow-hidden rounded-xl border border-warning/35 bg-card">
+                  <div className="border-b border-warning/25 bg-warning-soft/40 px-4 py-3 text-[12.5px] text-muted-foreground">
+                    <span className="font-semibold text-foreground">
+                      Read-only test ledger ({archivedMovements.length} record
+                      {archivedMovements.length === 1 ? '' : 's'}):
+                    </span>{' '}
+                    Excluded from live Cabiao and Pampanga stock on hand.
+                  </div>
+                  {archivedMovLoading ? (
+                    <div className="flex items-center justify-center gap-2 px-6 py-10 text-[13.5px] text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" /> Loading
+                      archived test movements…
+                    </div>
+                  ) : archivedMovError ? (
+                    <div className="px-6 py-8 text-center text-[13.5px] text-destructive">
+                      {archivedMovError}
+                    </div>
+                  ) : archivedMovements.length === 0 ? (
+                    <div className="px-6 py-10 text-center text-[13.5px] text-muted-foreground">
+                      No archived or Xendit test movements recorded.
+                    </div>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="pl-5">Date &amp; Time</TableHead>
+                          <TableHead>Classification</TableHead>
+                          <TableHead>Product Variant</TableHead>
+                          <TableHead>Type</TableHead>
+                          <TableHead className="text-right">Qty</TableHead>
+                          <TableHead className="pr-5">Remarks</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {archivedMovements.slice(0, 200).map((m) => {
+                          const positive = m.qty_change > 0
+                          return (
+                            <TableRow key={`arch-mov-${m.movement_id}`}>
+                              <TableCell className="pl-5 text-[13px]">
+                                {formatDateTime(m.movement_date)}
+                              </TableCell>
+                              <TableCell>
+                                <span className="inline-flex rounded-full border border-warning/40 bg-warning-soft/50 px-2.5 py-0.5 text-[11px] font-semibold text-warning">
+                                  {m.branch_name ?? 'Unassigned · Legacy Test'}
+                                </span>
+                              </TableCell>
+                              <TableCell>
+                                <p className="font-semibold">{m.product_name}</p>
+                                <p className="text-[12px] text-muted-foreground">
+                                  {m.variant_name} ·{' '}
+                                  <span className="font-mono">{m.sku}</span>
+                                </p>
+                              </TableCell>
+                              <TableCell>
+                                <span className="inline-flex items-center rounded-full bg-secondary px-2.5 py-0.5 text-[12px] font-semibold text-secondary-foreground">
+                                  {MOVEMENT_TYPE_LABELS[m.movement_type] ??
+                                    m.movement_type}
+                                </span>
+                              </TableCell>
+                              <TableCell className="tabular text-right font-bold">
+                                <span
+                                  className={
+                                    positive
+                                      ? 'text-success'
+                                      : 'text-destructive'
+                                  }
+                                >
+                                  {positive
+                                    ? `+${m.qty_change}`
+                                    : m.qty_change}
+                                </span>
+                              </TableCell>
+                              <TableCell className="max-w-[260px] truncate pr-5 text-[13px] text-muted-foreground">
+                                {m.remarks || '—'}
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                  )}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
         </TabsContent>
       </Tabs>
 
@@ -711,6 +953,11 @@ function InventoryPage() {
         onOpenChange={setModalOpen}
         preset={modalPreset}
         isOwner={isOwner}
+        branchEnabled={branchEnabled}
+        branches={branches}
+        activeBranchId={activeBranchId}
+        userBranchId={user?.branchId ?? null}
+        userBranchName={user?.branchName ?? null}
         initialVariant={selectedVariant}
         variants={variants}
         onSave={async (input) => {
@@ -780,6 +1027,11 @@ function MovementFormDialog({
   onOpenChange,
   preset,
   isOwner,
+  branchEnabled,
+  branches,
+  activeBranchId,
+  userBranchId,
+  userBranchName,
   initialVariant,
   variants,
   onSave,
@@ -788,10 +1040,16 @@ function MovementFormDialog({
   onOpenChange: (open: boolean) => void
   preset: ModalPreset
   isOwner: boolean
+  branchEnabled: boolean
+  branches: DbBranch[]
+  activeBranchId: BranchFilter
+  userBranchId: number | null
+  userBranchName: string | null
   initialVariant: DbProductVariant | null
   variants: DbProductVariant[]
   onSave: (input: {
     variant_id: number
+    branch_id?: number
     movement_type: Exclude<MovementType, 'sale'>
     qty_change: number
     remarks?: string | null
@@ -815,9 +1073,14 @@ function MovementFormDialog({
         </DialogHeader>
         {open ? (
           <MovementFormBody
-            key={`${preset}-${initialVariant?.variant_id ?? 'default'}`}
+            key={`${preset}-${initialVariant?.variant_id ?? 'default'}-${String(activeBranchId)}`}
             preset={preset}
             isOwner={isOwner}
+            branchEnabled={branchEnabled}
+            branches={branches}
+            activeBranchId={activeBranchId}
+            userBranchId={userBranchId}
+            userBranchName={userBranchName}
             initialVariant={initialVariant}
             variants={variants}
             onOpenChange={onOpenChange}
@@ -832,6 +1095,11 @@ function MovementFormDialog({
 function MovementFormBody({
   preset,
   isOwner,
+  branchEnabled,
+  branches,
+  activeBranchId,
+  userBranchId,
+  userBranchName,
   initialVariant,
   variants,
   onOpenChange,
@@ -839,17 +1107,30 @@ function MovementFormBody({
 }: {
   preset: ModalPreset
   isOwner: boolean
+  branchEnabled: boolean
+  branches: DbBranch[]
+  activeBranchId: BranchFilter
+  userBranchId: number | null
+  userBranchName: string | null
   initialVariant: DbProductVariant | null
   variants: DbProductVariant[]
   onOpenChange: (open: boolean) => void
   onSave: (input: {
     variant_id: number
+    branch_id?: number
     movement_type: Exclude<MovementType, 'sale'>
     qty_change: number
     remarks?: string | null
   }) => Promise<void>
 }) {
   const target = initialVariant ?? variants[0]
+  const [branchId, setBranchId] = useState<string>(() => {
+    if (!branchEnabled) return ''
+    if (isOwner) {
+      return typeof activeBranchId === 'number' ? String(activeBranchId) : ''
+    }
+    return userBranchId ? String(userBranchId) : ''
+  })
   const [variantId, setVariantId] = useState<string>(
     () => String(target?.variant_id ?? 1),
   )
@@ -875,12 +1156,36 @@ function MovementFormBody({
   const [saving, setSaving] = useState(false)
   const submittingRef = useRef(false)
 
+  const resolvedBranchId = branchEnabled
+    ? isOwner
+      ? branchId
+        ? Number(branchId)
+        : null
+      : userBranchId
+    : null
+  const resolvedBranchName =
+    branches.find((b) => b.branch_id === resolvedBranchId)?.branch_name ??
+    userBranchName ??
+    null
+
+  const getBranchStock = (v: DbProductVariant): number | null => {
+    if (!branchEnabled) return v.stock_qty
+    if (resolvedBranchId === null) return isOwner ? null : v.stock_qty
+    if (v.branch_stocks) return v.branch_stocks[resolvedBranchId] ?? 0
+    return v.stock_qty
+  }
+
   const selected = variants.find((v) => String(v.variant_id) === variantId)
+  const selectedStock = selected ? getBranchStock(selected) : null
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (submittingRef.current) return
     setError(null)
+    if (branchEnabled && !resolvedBranchId) {
+      setError('Select Cabiao Branch or Pampanga Branch first.')
+      return
+    }
     const parsedQty = Math.round(Number(qty))
     if (!parsedQty || parsedQty <= 0) {
       setError('Enter a positive quantity.')
@@ -906,11 +1211,20 @@ function MovementFormBody({
       return
     }
 
+    if (signedQty < 0 && selectedStock !== null && selectedStock + signedQty < 0) {
+      const loc = resolvedBranchName ? ` at ${resolvedBranchName}` : ''
+      setError(
+        `Insufficient stock${loc} for this deduction. Current stock is ${selectedStock} units.`,
+      )
+      return
+    }
+
     submittingRef.current = true
     setSaving(true)
     try {
       await onSave({
         variant_id: Number(variantId),
+        branch_id: resolvedBranchId ?? undefined,
         movement_type: movementType,
         qty_change: signedQty,
         remarks: remarks.trim() || null,
@@ -928,6 +1242,34 @@ function MovementFormBody({
 
   return (
     <form onSubmit={submit} className="space-y-4" noValidate>
+          {branchEnabled ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="move-branch">Branch *</Label>
+              {isOwner ? (
+                <Select value={branchId} onValueChange={setBranchId}>
+                  <SelectTrigger id="move-branch" className="h-10.5 w-full">
+                    <SelectValue placeholder="Select branch (Cabiao or Pampanga)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {branches.map((b) => (
+                      <SelectItem
+                        key={b.branch_id}
+                        value={String(b.branch_id)}
+                      >
+                        {b.branch_name} ({b.branch_code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <div className="flex h-10.5 items-center gap-2 rounded-lg border bg-muted/40 px-3 text-[13.5px] font-medium">
+                  <MapPin className="h-4 w-4 text-primary" />
+                  <span>{userBranchName ?? 'Assigned branch'}</span>
+                </div>
+              )}
+            </div>
+          ) : null}
+
           <div className="space-y-1.5">
             <Label htmlFor="move-variant">Product Variant (SKU) *</Label>
             <Select value={variantId} onValueChange={setVariantId}>
@@ -935,12 +1277,15 @@ function MovementFormBody({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {variants.map((v) => (
-                  <SelectItem key={v.variant_id} value={String(v.variant_id)}>
-                    {v.sku} · {v.product_name} ({v.variant_name}) — On hand:{' '}
-                    {v.stock_qty}
-                  </SelectItem>
-                ))}
+                {variants.map((v) => {
+                  const st = getBranchStock(v)
+                  return (
+                    <SelectItem key={v.variant_id} value={String(v.variant_id)}>
+                      {v.sku} · {v.product_name} ({v.variant_name})
+                      {st !== null ? ` — On hand: ${st}` : ''}
+                    </SelectItem>
+                  )
+                })}
               </SelectContent>
             </Select>
           </div>
@@ -1050,11 +1395,22 @@ function MovementFormBody({
 
           {selected ? (
             <div className="rounded-xl border bg-muted/40 px-4 py-3 text-[13.5px]">
-              Current stock for{' '}
-              <span className="font-semibold">
-                {selected.product_name} ({selected.variant_name})
-              </span>
-              : <span className="font-bold">{selected.stock_qty} units</span>
+              {selectedStock === null ? (
+                <span>
+                  Select <strong>Cabiao Branch</strong> or{' '}
+                  <strong>Pampanga Branch</strong> above to view that
+                  branch&apos;s current stock on hand.
+                </span>
+              ) : (
+                <>
+                  Current stock
+                  {resolvedBranchName ? ` at ${resolvedBranchName}` : ''} for{' '}
+                  <span className="font-semibold">
+                    {selected.product_name} ({selected.variant_name})
+                  </span>
+                  : <span className="font-bold">{selectedStock} units</span>
+                </>
+              )}
             </div>
           ) : null}
 
@@ -1073,7 +1429,10 @@ function MovementFormBody({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={saving}>
+            <Button
+              type="submit"
+              disabled={saving || (branchEnabled && !resolvedBranchId)}
+            >
               {saving ? <Loader2 className="animate-spin" /> : null}
               Record movement
             </Button>

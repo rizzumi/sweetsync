@@ -4,12 +4,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import {
   ApiError,
   api,
   type ApiUser,
+  type BranchFilter,
   type XenditSessionCreateInput,
   type XenditSessionCreateResponse,
   type XenditSessionVerifyResponse,
@@ -20,6 +22,7 @@ import {
   DB_VARIANTS_BASE,
   DEFAULT_SETTINGS,
   type BusinessSettings,
+  type DbBranch,
   type DbCategory,
   type DbInventoryMovement,
   type DbPaymentMethod,
@@ -36,6 +39,9 @@ export type SessionUser = {
   username: string
   name: string
   role: 'owner' | 'staff'
+  branchId: number | null
+  branchCode: string | null
+  branchName: string | null
 }
 
 export type NewSaleInput = {
@@ -51,6 +57,7 @@ export type NewSaleInput = {
   reference_no?: string
   allow_override?: boolean
   client_request_id?: string
+  branch_id?: number
 }
 
 type StoreValue = {
@@ -59,10 +66,24 @@ type StoreValue = {
   xenditEnabled: boolean
   xenditKeyConfigured: boolean
   xenditTableReady: boolean
+  branchEnabled: boolean
+  branchUnassigned: boolean
+  branchSwitching: boolean
+  branches: DbBranch[]
+  activeBranchId: BranchFilter
+  activeBranch: DbBranch | null
+  setActiveBranchId: (next: BranchFilter) => Promise<void>
+  saveBranch: (input: {
+    branch_id: number
+    branch_name: string
+    address?: string | null
+    phone?: string | null
+  }) => Promise<DbBranch>
+
   user: SessionUser | null
   signIn: (username: string, password: string) => Promise<SessionUser>
   signOut: () => Promise<void>
-  refreshData: () => Promise<void>
+  refreshData: (branchOverride?: BranchFilter) => Promise<void>
   updateCurrentUser: (user: SessionUser) => void
 
   categories: DbCategory[]
@@ -121,6 +142,7 @@ type StoreValue = {
 
   createMovement: (input: {
     variant_id: number
+    branch_id?: number
     movement_type: Exclude<MovementType, 'sale'>
     qty_change: number
     remarks?: string | null
@@ -144,8 +166,30 @@ type StoreValue = {
 const SETTINGS_STORAGE_KEY = 'sweetsync.settings.v1'
 const THRESHOLDS_STORAGE_KEY = 'sweetsync.thresholds.v1'
 const PHOTOS_STORAGE_KEY = 'sweetsync.product_photos.v1'
+const ACTIVE_BRANCH_STORAGE_KEY = 'sweetsync.active_branch.v1'
 
 const StoreContext = createContext<StoreValue | null>(null)
+
+function readStoredBranchFilter(): BranchFilter {
+  if (typeof window === 'undefined') return 'all'
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_BRANCH_STORAGE_KEY)
+    if (!raw || raw === 'all') return 'all'
+    const parsed = Number(raw)
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : 'all'
+  } catch {
+    return 'all'
+  }
+}
+
+function writeStoredBranchFilter(value: BranchFilter): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(ACTIVE_BRANCH_STORAGE_KEY, String(value))
+  } catch {
+    // ignore
+  }
+}
 
 function toSessionUser(user: ApiUser): SessionUser {
   return {
@@ -153,6 +197,9 @@ function toSessionUser(user: ApiUser): SessionUser {
     username: user.username,
     name: user.name,
     role: user.role,
+    branchId: user.branch_id ?? null,
+    branchCode: user.branch_code ?? null,
+    branchName: user.branch_name ?? null,
   }
 }
 
@@ -205,7 +252,15 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
   const [xenditEnabled, setXenditEnabled] = useState(false)
   const [xenditKeyConfigured, setXenditKeyConfigured] = useState(false)
   const [xenditTableReady, setXenditTableReady] = useState(false)
+  const [branchEnabled, setBranchEnabled] = useState(false)
+  const [branchUnassigned, setBranchUnassigned] = useState(false)
+  const [branchSwitching, setBranchSwitching] = useState(false)
+  const [branches, setBranches] = useState<DbBranch[]>([])
+  const [activeBranchId, setActiveBranchIdState] = useState<BranchFilter>(() =>
+    readStoredBranchFilter(),
+  )
   const [user, setUser] = useState<SessionUser | null>(null)
+  const bootstrapSeqRef = useRef(0)
 
   const [categories, setCategories] = useState<DbCategory[]>(DB_CATEGORIES)
   const [products, setProducts] = useState<DbProduct[]>(DB_PRODUCTS)
@@ -229,6 +284,36 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
 
   const applyBootstrap = useCallback(
     (payload: Awaited<ReturnType<typeof api.bootstrap>>) => {
+      const hasBranches = Boolean(payload.branch_enabled)
+      setBranchEnabled(hasBranches)
+      setBranchUnassigned(Boolean(payload.branch_unassigned))
+      if (payload.branches) setBranches(payload.branches)
+
+      if (payload.user) {
+        if (!hasBranches) {
+          setActiveBranchIdState('all')
+        } else if (payload.user.role !== 'owner') {
+          setActiveBranchIdState(payload.user.branch_id ?? 'all')
+        } else {
+          const validBranchIds = new Set(
+            (payload.branches ?? []).map((b) => b.branch_id),
+          )
+          const rawActive = payload.active_branch_id
+          if (
+            typeof rawActive === 'number' &&
+            validBranchIds.has(rawActive)
+          ) {
+            setActiveBranchIdState(rawActive)
+            writeStoredBranchFilter(rawActive)
+          } else {
+            setActiveBranchIdState('all')
+            if (rawActive !== 'all') {
+              writeStoredBranchFilter('all')
+            }
+          }
+        }
+      }
+
       if (payload.categories) setCategories(payload.categories)
       if (payload.products) {
         setProducts(payload.products)
@@ -255,26 +340,92 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
     [],
   )
 
-  const refreshData = useCallback(async () => {
-    const payload = await api.bootstrap()
-    setBackendConnected(true)
-    setUser(payload.user ? toSessionUser(payload.user) : null)
-    applyBootstrap(payload)
-  }, [applyBootstrap])
+  const effectiveViewBranch = useMemo<BranchFilter | undefined>(() => {
+    if (!branchEnabled || !user) return undefined
+    if (user.role === 'owner') return activeBranchId
+    return user.branchId ?? undefined
+  }, [branchEnabled, user, activeBranchId])
+
+  const activeBranch = useMemo<DbBranch | null>(() => {
+    if (!branchEnabled || typeof activeBranchId !== 'number') return null
+    return branches.find((b) => b.branch_id === activeBranchId) ?? null
+  }, [branchEnabled, branches, activeBranchId])
+
+  const refreshData = useCallback(
+    async (branchOverride?: BranchFilter) => {
+      const seq = ++bootstrapSeqRef.current
+      const targetBranch =
+        branchOverride ??
+        (user?.role === 'owner'
+          ? activeBranchId
+          : (user?.branchId ?? readStoredBranchFilter()))
+      const payload = await api.bootstrap(targetBranch)
+      if (seq !== bootstrapSeqRef.current) return
+      setBackendConnected(true)
+      setUser(payload.user ? toSessionUser(payload.user) : null)
+      applyBootstrap(payload)
+    },
+    [applyBootstrap, user, activeBranchId],
+  )
+
+  const setActiveBranchId = useCallback(
+    async (next: BranchFilter) => {
+      if (user?.role !== 'owner' || !branchEnabled) return
+      const seq = ++bootstrapSeqRef.current
+      setBranchSwitching(true)
+      writeStoredBranchFilter(next)
+      setActiveBranchIdState(next)
+      try {
+        const payload = await api.bootstrap(next)
+        if (seq !== bootstrapSeqRef.current) return
+        setBackendConnected(true)
+        setUser(payload.user ? toSessionUser(payload.user) : null)
+        applyBootstrap(payload)
+      } finally {
+        if (seq === bootstrapSeqRef.current) {
+          setBranchSwitching(false)
+        }
+      }
+    },
+    [applyBootstrap, branchEnabled, user?.role],
+  )
+
+  const saveBranch = useCallback(
+    async (input: {
+      branch_id: number
+      branch_name: string
+      address?: string | null
+      phone?: string | null
+    }) => {
+      const res = await api.saveBranch(input)
+      setBranches(res.branches)
+      void refreshData().catch(() => undefined)
+      return res.branch
+    },
+    [refreshData],
+  )
 
   useEffect(() => {
+    const seq = ++bootstrapSeqRef.current
+    const initialBranch = readStoredBranchFilter()
     api
-      .bootstrap()
+      .bootstrap(initialBranch)
       .then((payload) => {
+        if (seq !== bootstrapSeqRef.current) return
         setBackendConnected(true)
         setUser(payload.user ? toSessionUser(payload.user) : null)
         applyBootstrap(payload)
       })
       .catch(() => {
+        if (seq !== bootstrapSeqRef.current) return
         setBackendConnected(false)
         setUser(null)
       })
-      .finally(() => setReady(true))
+      .finally(() => {
+        if (seq === bootstrapSeqRef.current) {
+          setReady(true)
+        }
+      })
   }, [applyBootstrap])
 
   const signIn = useCallback(
@@ -282,13 +433,20 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       if (!username.trim() || !password) {
         throw new Error('Enter your username and password.')
       }
+      const seq = ++bootstrapSeqRef.current
       const result = await api.login(username, password)
       const next = toSessionUser(result.user)
       setUser(next)
       setBackendConnected(true)
       try {
-        const snap = await api.bootstrap()
-        applyBootstrap(snap)
+        const preferred =
+          next.role === 'owner'
+            ? readStoredBranchFilter()
+            : (next.branchId ?? undefined)
+        const snap = await api.bootstrap(preferred)
+        if (seq === bootstrapSeqRef.current) {
+          applyBootstrap(snap)
+        }
       } catch {
         // Keep session user even if bootstrap partially fails
       }
@@ -298,10 +456,16 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
   )
 
   const signOut = useCallback(async () => {
+    bootstrapSeqRef.current += 1
     try {
       await api.logout()
     } finally {
       setUser(null)
+      setBranchUnassigned(false)
+      setBranches([])
+      setMovements([])
+      setSales([])
+      setVendors([])
     }
   }, [])
 
@@ -421,7 +585,7 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       expected_version?: string
     }) => {
       try {
-        const res = await api.saveProduct(input)
+        const res = await api.saveProduct(input, effectiveViewBranch)
         setCategories(res.categories)
         setProducts(res.products)
         setVariants(res.variants)
@@ -438,12 +602,16 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
         throw err
       }
     },
-    [refreshData],
+    [effectiveViewBranch, refreshData],
   )
 
   const uploadProductPhoto = useCallback(
     async (product_id: number, file: File) => {
-      const res = await api.uploadProductPhoto(product_id, file)
+      const res = await api.uploadProductPhoto(
+        product_id,
+        file,
+        effectiveViewBranch,
+      )
       setCategories(res.categories)
       setProducts(res.products)
       setVariants(res.variants)
@@ -454,20 +622,23 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       setProductPhotos(dbPhotos)
       return res.photo_url
     },
-    [],
+    [effectiveViewBranch],
   )
 
-  const deleteProductPhoto = useCallback(async (product_id: number) => {
-    const res = await api.deleteProductPhoto(product_id)
-    setCategories(res.categories)
-    setProducts(res.products)
-    setVariants(res.variants)
-    const dbPhotos: Record<number, string> = {}
-    for (const p of res.products) {
-      if (p.photo_url) dbPhotos[p.product_id] = p.photo_url
-    }
-    setProductPhotos(dbPhotos)
-  }, [])
+  const deleteProductPhoto = useCallback(
+    async (product_id: number) => {
+      const res = await api.deleteProductPhoto(product_id, effectiveViewBranch)
+      setCategories(res.categories)
+      setProducts(res.products)
+      setVariants(res.variants)
+      const dbPhotos: Record<number, string> = {}
+      for (const p of res.products) {
+        if (p.photo_url) dbPhotos[p.product_id] = p.photo_url
+      }
+      setProductPhotos(dbPhotos)
+    },
+    [effectiveViewBranch],
+  )
 
   const saveVariant = useCallback(
     async (input: {
@@ -480,7 +651,7 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       expected_version?: string
     }) => {
       try {
-        const res = await api.saveVariant(input)
+        const res = await api.saveVariant(input, effectiveViewBranch)
         setCategories(res.categories)
         setProducts(res.products)
         setVariants(res.variants)
@@ -492,75 +663,95 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
         throw err
       }
     },
-    [refreshData],
+    [effectiveViewBranch, refreshData],
   )
 
   const uploadVariantPhoto = useCallback(
     async (variant_id: number, file: File) => {
-      const res = await api.uploadVariantPhoto(variant_id, file)
+      const res = await api.uploadVariantPhoto(
+        variant_id,
+        file,
+        effectiveViewBranch,
+      )
       setCategories(res.categories)
       setProducts(res.products)
       setVariants(res.variants)
       return res.photo_url
     },
-    [],
+    [effectiveViewBranch],
   )
 
-  const deleteVariantPhoto = useCallback(async (variant_id: number) => {
-    const res = await api.deleteVariantPhoto(variant_id)
-    setCategories(res.categories)
-    setProducts(res.products)
-    setVariants(res.variants)
-  }, [])
-
-  const toggleVariant = useCallback(
-    async (variant_id: number, is_active: boolean) => {
-      const res = await api.toggleVariant(variant_id, is_active)
+  const deleteVariantPhoto = useCallback(
+    async (variant_id: number) => {
+      const res = await api.deleteVariantPhoto(variant_id, effectiveViewBranch)
       setCategories(res.categories)
       setProducts(res.products)
       setVariants(res.variants)
     },
-    [],
+    [effectiveViewBranch],
+  )
+
+  const toggleVariant = useCallback(
+    async (variant_id: number, is_active: boolean) => {
+      const res = await api.toggleVariant(
+        variant_id,
+        is_active,
+        effectiveViewBranch,
+      )
+      setCategories(res.categories)
+      setProducts(res.products)
+      setVariants(res.variants)
+    },
+    [effectiveViewBranch],
   )
 
   const createMovement = useCallback(
     async (input: {
       variant_id: number
+      branch_id?: number
       movement_type: Exclude<MovementType, 'sale'>
       qty_change: number
       remarks?: string | null
     }) => {
-      const res = await api.createMovement(input)
+      const res = await api.createMovement({
+        ...input,
+        view_branch_id: effectiveViewBranch,
+      })
       setCategories(res.categories)
       setProducts(res.products)
       setVariants(res.variants)
       setMovements(res.movements)
     },
-    [],
+    [effectiveViewBranch],
   )
 
-  const recordSale = useCallback(async (input: NewSaleInput) => {
-    const res = await api.createSale({
-      items: input.items,
-      sale_status: input.sale_status,
-      payment_method: input.payment_method,
-      discount: input.discount ?? 0,
-      reference_no: input.reference_no ?? null,
-      allow_override: input.allow_override ?? false,
-      client_request_id: input.client_request_id,
-    })
-    setCategories(res.categories)
-    setProducts(res.products)
-    setVariants(res.variants)
-    setMovements(res.movements)
-    setSales(res.sales)
-    const created = res.sales.find((s) => s.sale_id === res.sale_id)
-    if (!created) throw new Error('Sale recorded, but receipt was not returned.')
-    return {
-      ...created,
-      cash_received: input.cash_received,
-    }
-  }, [])
+  const recordSale = useCallback(
+    async (input: NewSaleInput) => {
+      const res = await api.createSale({
+        items: input.items,
+        sale_status: input.sale_status,
+        payment_method: input.payment_method,
+        discount: input.discount ?? 0,
+        reference_no: input.reference_no ?? null,
+        allow_override: input.allow_override ?? false,
+        client_request_id: input.client_request_id,
+        branch_id: input.branch_id,
+        view_branch_id: effectiveViewBranch,
+      })
+      setCategories(res.categories)
+      setProducts(res.products)
+      setVariants(res.variants)
+      setMovements(res.movements)
+      setSales(res.sales)
+      const created = res.sales.find((s) => s.sale_id === res.sale_id)
+      if (!created) throw new Error('Sale recorded, but receipt was not returned.')
+      return {
+        ...created,
+        cash_received: input.cash_received,
+      }
+    },
+    [effectiveViewBranch],
+  )
 
   const updateSaleStatus = useCallback(
     async (
@@ -572,6 +763,7 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
         sale_id,
         sale_status,
         payment_method,
+        view_branch_id: effectiveViewBranch,
       })
       setCategories(res.categories)
       setProducts(res.products)
@@ -579,12 +771,15 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       setMovements(res.movements)
       setSales(res.sales)
     },
-    [],
+    [effectiveViewBranch],
   )
 
   const startXenditCheckout = useCallback(
     async (input: XenditSessionCreateInput) => {
-      const res = await api.createXenditSession(input)
+      const res = await api.createXenditSession({
+        ...input,
+        view_branch_id: input.view_branch_id ?? effectiveViewBranch,
+      })
       setCategories(res.categories)
       setProducts(res.products)
       setVariants(res.variants)
@@ -592,12 +787,15 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       setSales(res.sales)
       return res
     },
-    [],
+    [effectiveViewBranch],
   )
 
   const verifyXenditCheckout = useCallback(
     async (input: { sale_id?: number; reference_id?: string }) => {
-      const res = await api.verifyXenditSession(input)
+      const res = await api.verifyXenditSession({
+        ...input,
+        view_branch_id: effectiveViewBranch,
+      })
       setCategories(res.categories)
       setProducts(res.products)
       setVariants(res.variants)
@@ -605,7 +803,7 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       setSales(res.sales)
       return res
     },
-    [],
+    [effectiveViewBranch],
   )
 
   const value = useMemo<StoreValue>(
@@ -615,6 +813,14 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       xenditEnabled,
       xenditKeyConfigured,
       xenditTableReady,
+      branchEnabled,
+      branchUnassigned,
+      branchSwitching,
+      branches,
+      activeBranchId,
+      activeBranch,
+      setActiveBranchId,
+      saveBranch,
       user,
       signIn,
       signOut,
@@ -655,6 +861,14 @@ export function SweetSyncProvider({ children }: { children: React.ReactNode }) {
       xenditEnabled,
       xenditKeyConfigured,
       xenditTableReady,
+      branchEnabled,
+      branchUnassigned,
+      branchSwitching,
+      branches,
+      activeBranchId,
+      activeBranch,
+      setActiveBranchId,
+      saveBranch,
       user,
       signIn,
       signOut,

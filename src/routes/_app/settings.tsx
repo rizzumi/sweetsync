@@ -8,6 +8,7 @@ import {
   Info,
   KeyRound,
   Loader2,
+  MapPin,
   ReceiptText,
   RotateCcw,
   Sliders,
@@ -31,7 +32,7 @@ import {
 import { LogoMark } from '@/components/sweetsync/brand'
 import { PageHeader } from '@/components/sweetsync/parts'
 import { api } from '@/lib/api'
-import { DEFAULT_SETTINGS } from '@/lib/fixtures'
+import { DEFAULT_SETTINGS, type DbBranch } from '@/lib/fixtures'
 import { useSweetSync } from '@/lib/store'
 
 export const Route = createFileRoute('/_app/settings')({
@@ -42,6 +43,9 @@ export const Route = createFileRoute('/_app/settings')({
 function SettingsPage() {
   const {
     user,
+    branchEnabled,
+    branches,
+    saveBranch,
     settings,
     updateSettings,
     resetSettings,
@@ -182,6 +186,9 @@ function SettingsPage() {
         username: res.user.username,
         name: res.user.name,
         role: res.user.role,
+        branchId: res.user.branch_id ?? user?.branchId ?? null,
+        branchCode: res.user.branch_code ?? user?.branchCode ?? null,
+        branchName: res.user.branch_name ?? user?.branchName ?? null,
       })
       setProfileMsg({
         type: 'ok',
@@ -550,6 +557,20 @@ function SettingsPage() {
                 />
               </div>
 
+              {branchEnabled ? (
+                <div className="space-y-1.5">
+                  <Label>Assigned branch</Label>
+                  <Input
+                    value={
+                      user?.role === 'owner'
+                        ? 'All Branches (Owner / Admin)'
+                        : (user?.branchName ?? 'Unassigned branch')
+                    }
+                    disabled
+                  />
+                </div>
+              ) : null}
+
               {profileMsg ? (
                 <Alert
                   variant={
@@ -647,8 +668,161 @@ function SettingsPage() {
               </Button>
             </form>
           </section>
+
+          {branchEnabled && user?.role === 'owner' ? (
+            <BranchLocationsSection
+              branches={branches}
+              onSaveBranch={saveBranch}
+            />
+          ) : null}
         </div>
       </div>
     </div>
+  )
+}
+
+function BranchLocationsSection({
+  branches,
+  onSaveBranch,
+}: {
+  branches: DbBranch[]
+  onSaveBranch: (input: {
+    branch_id: number
+    branch_name: string
+    address?: string | null
+    phone?: string | null
+  }) => Promise<DbBranch>
+}) {
+  return (
+    <section className="rounded-xl border bg-card p-4 sm:p-6">
+      <div className="flex items-center gap-3 border-b pb-4">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-gold-deep">
+          <MapPin className="h-5 w-5" />
+        </div>
+        <div>
+          <h2 className="text-[17px] font-semibold">Branch Locations</h2>
+          <p className="text-[13.5px] text-muted-foreground">
+            Stored in MySQL <code>branch</code> table · printed on receipts
+          </p>
+        </div>
+      </div>
+
+      <p className="mt-4 flex items-start gap-2 rounded-xl border border-dashed bg-muted/40 p-3 text-[12px] text-muted-foreground">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-gold-deep" />
+        <span>
+          Initial addresses (<code>Cabiao, Nueva Ecija, Philippines</code> and{' '}
+          <code>Pampanga, Philippines</code>) are general placeholders. Replace
+          them with your verified street addresses and store phone numbers
+          whenever ready.
+        </span>
+      </p>
+
+      <div className="mt-4 space-y-4">
+        {branches.map((branch) => (
+          <BranchLocationCard
+            key={`${branch.branch_id}-${branch.branch_name}-${branch.address ?? ''}-${branch.phone ?? ''}`}
+            branch={branch}
+            onSaveBranch={onSaveBranch}
+          />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function BranchLocationCard({
+  branch,
+  onSaveBranch,
+}: {
+  branch: DbBranch
+  onSaveBranch: (input: {
+    branch_id: number
+    branch_name: string
+    address?: string | null
+    phone?: string | null
+  }) => Promise<DbBranch>
+}) {
+  const [branchName, setBranchName] = useState(branch.branch_name)
+  const [address, setAddress] = useState(branch.address ?? '')
+  const [phone, setPhone] = useState(branch.phone ?? '')
+  const [saving, setSaving] = useState(false)
+
+  const handleSave = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!branchName.trim()) {
+      toast.error('Branch name is required.')
+      return
+    }
+    setSaving(true)
+    try {
+      await onSaveBranch({
+        branch_id: branch.branch_id,
+        branch_name: branchName.trim(),
+        address: address.trim() || null,
+        phone: phone.trim() || null,
+      })
+      toast.success(`Updated ${branchName.trim()} location details in MySQL.`)
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Unable to save branch details.',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form
+      onSubmit={handleSave}
+      className="space-y-3 rounded-xl border bg-muted/20 p-3.5"
+      noValidate
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-[11.5px] font-bold text-primary-deep">
+          Code: {branch.branch_code}
+        </span>
+        <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success">
+          Active
+        </span>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor={`branch-name-${branch.branch_id}`}>Branch name *</Label>
+        <Input
+          id={`branch-name-${branch.branch_id}`}
+          value={branchName}
+          onChange={(e) => setBranchName(e.target.value)}
+          maxLength={80}
+          required
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor={`branch-addr-${branch.branch_id}`}>
+          Address (appears on printed receipts)
+        </Label>
+        <Input
+          id={`branch-addr-${branch.branch_id}`}
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          maxLength={255}
+          placeholder="Street / Barangay / Municipality"
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor={`branch-phone-${branch.branch_id}`}>
+          Phone number (optional)
+        </Label>
+        <Input
+          id={`branch-phone-${branch.branch_id}`}
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+          maxLength={30}
+          placeholder="e.g. +63 917 000 0000"
+        />
+      </div>
+      <Button type="submit" size="sm" disabled={saving}>
+        {saving ? <Loader2 className="animate-spin" /> : <Check />}
+        Save {branch.branch_code} details
+      </Button>
+    </form>
   )
 }

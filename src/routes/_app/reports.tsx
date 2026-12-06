@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import {
   BarChart3,
   Boxes,
+  Building2,
   Calendar,
   Download,
   Package,
@@ -78,7 +79,18 @@ function getDateRange(
 }
 
 function ReportsPage() {
-  const { sales, movements, variants, settings } = useSweetSync()
+  const {
+    user,
+    branchEnabled,
+    branches,
+    activeBranchId,
+    activeBranch,
+    sales,
+    movements,
+    variants,
+    settings,
+    getVariantThreshold,
+  } = useSweetSync()
   const [period, setPeriod] = useState<ReportPeriod>('monthly')
   const [customFrom, setCustomFrom] = useState(() => {
     const d = new Date()
@@ -88,6 +100,26 @@ function ReportsPage() {
   const [customTo, setCustomTo] = useState(() =>
     new Date().toISOString().slice(0, 10),
   )
+
+  const branchScopeLabel = branchEnabled
+    ? user?.role === 'owner'
+      ? activeBranchId === 'all'
+        ? 'All Branches'
+        : (activeBranch?.branch_name ?? 'Selected Branch')
+      : (user?.branchName ?? 'Assigned Branch')
+    : settings.name
+  const branchFileSlug = branchEnabled
+    ? user?.role === 'owner'
+      ? activeBranchId === 'all'
+        ? 'all-branches'
+        : (activeBranch?.branch_code?.toLowerCase() ?? 'branch')
+      : (user?.branchCode?.toLowerCase() ?? 'branch')
+    : 'all'
+  const showBranchComparison =
+    branchEnabled &&
+    user?.role === 'owner' &&
+    activeBranchId === 'all' &&
+    branches.length > 0
 
   const { start, end } = useMemo(
     () => getDateRange(period, customFrom, customTo),
@@ -210,10 +242,51 @@ function ReportsPage() {
     return [...map.values()].sort((a, b) => a.date.localeCompare(b.date))
   }, [completedSales])
 
+  const branchComparison = useMemo(() => {
+    if (!showBranchComparison) return []
+    return branches.map((b) => {
+      const bSales = completedSales.filter((s) => s.branch_id === b.branch_id)
+      const unitsSold = bSales.reduce(
+        (sum, s) => sum + s.items.reduce((n, i) => n + i.qty, 0),
+        0,
+      )
+      const grossRevenue = bSales.reduce((sum, s) => sum + s.subtotal, 0)
+      const discounts = bSales.reduce((sum, s) => sum + s.discount, 0)
+      const netRevenue = bSales.reduce((sum, s) => sum + s.total_due, 0)
+      const stockUnits = variants.reduce(
+        (sum, v) => sum + (v.branch_stocks?.[b.branch_id] ?? 0),
+        0,
+      )
+      const lowStockSkus = variants.filter(
+        (v) =>
+          v.is_active &&
+          (v.branch_stocks?.[b.branch_id] ?? 0) <=
+            getVariantThreshold(v.variant_id),
+      ).length
+      return {
+        branch: b,
+        orders: bSales.length,
+        unitsSold,
+        grossRevenue,
+        discounts,
+        netRevenue,
+        stockUnits,
+        lowStockSkus,
+      }
+    })
+  }, [
+    showBranchComparison,
+    branches,
+    completedSales,
+    variants,
+    getVariantThreshold,
+  ])
+
   const exportProductCsv = () => {
     downloadCsv(
-      `sweetsync-product-report-${new Date().toISOString().slice(0, 10)}.csv`,
+      `sweetsync-product-report-${branchFileSlug}-${new Date().toISOString().slice(0, 10)}.csv`,
       [
+        ...(branchEnabled ? ['Branch Scope'] : []),
         'SKU',
         'Product Name',
         'Variant',
@@ -222,6 +295,7 @@ function ReportsPage() {
         'Revenue Share (%)',
       ],
       productContribution.map((r) => [
+        ...(branchEnabled ? [branchScopeLabel] : []),
         r.sku,
         r.productName,
         r.variantName,
@@ -234,9 +308,10 @@ function ReportsPage() {
 
   const exportMovementsCsv = () => {
     downloadCsv(
-      `sweetsync-inventory-movements-${new Date().toISOString().slice(0, 10)}.csv`,
+      `sweetsync-inventory-movements-${branchFileSlug}-${new Date().toISOString().slice(0, 10)}.csv`,
       [
         'Date',
+        ...(branchEnabled ? ['Branch'] : []),
         'SKU',
         'Product',
         'Variant',
@@ -247,6 +322,9 @@ function ReportsPage() {
       ],
       movementsInPeriod.map((m) => [
         m.movement_date,
+        ...(branchEnabled
+          ? [m.branch_name ?? m.branch_code ?? 'Unassigned']
+          : []),
         m.sku,
         m.product_name,
         m.variant_name,
@@ -260,6 +338,13 @@ function ReportsPage() {
 
   return (
     <div className="printable-report mx-auto max-w-content space-y-6 animate-fade-in-up">
+      <div className="hidden border-b pb-3 print:block">
+        <p className="text-[18px] font-bold">{settings.name}</p>
+        <p className="text-[13px] text-muted-foreground">
+          Sales &amp; Inventory Report · Scope: {branchScopeLabel} · Period:{' '}
+          {PERIOD_LABELS[period]}
+        </p>
+      </div>
       <PageHeader
         eyebrow="Insights · Business Analytics"
         title="Sales & Inventory Reports"
@@ -348,13 +433,83 @@ function ReportsPage() {
           icon={Package}
           tone="gold"
         />
-        <StatTile
-          label="Inventory movements"
-          value={String(movementsInPeriod.length)}
-          hint={`${variants.reduce((sum, v) => sum + v.stock_qty, 0)} total units currently on hand`}
-          icon={Boxes}
-        />
-      </div>
+          <StatTile
+            label="Inventory movements"
+            value={String(movementsInPeriod.length)}
+            hint={`${variants.reduce((sum, v) => sum + v.stock_qty, 0)} total units currently on hand`}
+            icon={Boxes}
+          />
+        </div>
+
+      {showBranchComparison ? (
+        <section className="overflow-hidden rounded-xl border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-4 sm:px-6 sm:py-5">
+            <div className="flex items-center gap-2.5">
+              <Building2 className="h-5 w-5 text-primary" />
+              <div>
+                <h2 className="text-[17px] font-semibold">
+                  Branch Comparison ({PERIOD_LABELS[period]})
+                </h2>
+                <p className="text-[13.5px] text-muted-foreground">
+                  Side-by-side live revenue and stock metrics for Cabiao and
+                  Pampanga (archived/test data excluded)
+                </p>
+              </div>
+            </div>
+          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="pl-6">Branch</TableHead>
+                <TableHead className="text-right">Completed Sales</TableHead>
+                <TableHead className="text-right">Units Sold</TableHead>
+                <TableHead className="hidden text-right sm:table-cell">
+                  Gross Revenue
+                </TableHead>
+                <TableHead className="hidden text-right md:table-cell">
+                  Discounts
+                </TableHead>
+                <TableHead className="text-right">Net Revenue</TableHead>
+                <TableHead className="text-right">Live Stock</TableHead>
+                <TableHead className="pr-6 text-right">Low Stock SKUs</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {branchComparison.map((row) => (
+                <TableRow key={row.branch.branch_id}>
+                  <TableCell className="pl-6">
+                    <p className="font-semibold">{row.branch.branch_name}</p>
+                    <p className="text-[12px] text-muted-foreground">
+                      {row.branch.branch_code}
+                    </p>
+                  </TableCell>
+                  <TableCell className="tabular text-right font-semibold">
+                    {row.orders}
+                  </TableCell>
+                  <TableCell className="tabular text-right">
+                    {row.unitsSold}
+                  </TableCell>
+                  <TableCell className="tabular hidden text-right sm:table-cell">
+                    {formatPeso(row.grossRevenue)}
+                  </TableCell>
+                  <TableCell className="tabular hidden text-right md:table-cell">
+                    {formatPeso(row.discounts)}
+                  </TableCell>
+                  <TableCell className="tabular text-right font-bold text-primary-deep">
+                    {formatPeso(row.netRevenue)}
+                  </TableCell>
+                  <TableCell className="tabular text-right font-semibold">
+                    {row.stockUnits} units
+                  </TableCell>
+                  <TableCell className="tabular pr-6 text-right">
+                    {row.lowStockSkus}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
+      ) : null}
 
       <div className="grid gap-4 sm:gap-5 xl:grid-cols-[1.45fr_1fr]">
         <section className="min-w-0 rounded-xl border bg-card p-4 sm:p-6">

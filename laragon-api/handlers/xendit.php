@@ -378,6 +378,23 @@ function xendit_mark_session_terminal(
         if (!$row || $row['session_status'] === 'COMPLETED') {
             return;
         }
+
+        $hasBranch = branch_feature_ready();
+        $saleBranchId = null;
+        if ($hasBranch) {
+            $sStmt = $pdo->prepare('SELECT branch_id FROM sale WHERE sale_id = ? LIMIT 1');
+            $sStmt->execute([(int)$row['sale_id']]);
+            $saleMeta = $sStmt->fetch();
+            if ($saleMeta) {
+                $saleBranchId = ($saleMeta['branch_id'] !== null)
+                    ? (int)$saleMeta['branch_id']
+                    : null;
+                if ($saleBranchId === null) {
+                    return; // Frozen archived unassigned test sale
+                }
+            }
+        }
+
         $upd = $pdo->prepare(
             'UPDATE xendit_payment_session
              SET session_status = ?,
@@ -397,7 +414,8 @@ function xendit_mark_session_terminal(
             'sale',
             (int)$row['sale_id'],
             'Xendit session ' . $row['reference_id'] . ' marked ' . $nextStatus . ($reason ? " ($reason)" : ''),
-            $pdo
+            $pdo,
+            $saleBranchId
         );
     });
 }
@@ -417,6 +435,7 @@ function xendit_finalize_sale(
     ?string $eventName = null,
     ?array $auditActor = null
 ): array {
+    assert_branch_schema_consistent();
     return tx(function (PDO $pdo) use ($xenditSessionId, $remoteData, $triggerSource, $eventName, $auditActor) {
         $sessStmt = $pdo->prepare('SELECT * FROM xendit_payment_session WHERE xendit_session_id = ? FOR UPDATE');
         $sessStmt->execute([$xenditSessionId]);
@@ -425,12 +444,38 @@ function xendit_finalize_sale(
             fail('Xendit payment session record not found.', 404);
         }
 
+        $hasBranch = branch_feature_ready();
+        $hasSaleTestCol = sale_has_test_data_column();
+        $saleSelectCols = 'sale_id, receipt_no, employee_id, sale_status, discount'
+            . ($hasBranch ? ', branch_id' : '')
+            . ($hasSaleTestCol ? ', is_test_data' : '');
+
         $saleId = (int)$sessionRow['sale_id'];
-        $saleStmt = $pdo->prepare('SELECT sale_id, receipt_no, employee_id, sale_status, discount FROM sale WHERE sale_id = ? FOR UPDATE');
+        $saleStmt = $pdo->prepare("SELECT $saleSelectCols FROM sale WHERE sale_id = ? FOR UPDATE");
         $saleStmt->execute([$saleId]);
         $sale = $saleStmt->fetch();
         if (!$sale) {
             fail('Associated sale record not found.', 404);
+        }
+
+        $saleBranchId = ($hasBranch && isset($sale['branch_id']) && $sale['branch_id'] !== null)
+            ? (int)$sale['branch_id']
+            : null;
+        $saleIsTest = $hasSaleTestCol ? (((int)$sale['is_test_data']) === 1) : true;
+
+        // Check E: Archived unassigned test sales (branch_id = NULL) are permanently frozen
+        // and must NEVER receive payments, inventory deductions, or live modifications.
+        if ($hasBranch && $saleBranchId === null) {
+            return [
+                'ignored_archived_test' => true,
+                'already_completed' => false,
+                'sale_id' => $saleId,
+                'session' => xendit_session_row($sessionRow),
+            ];
+        }
+
+        if ($hasSaleTestCol && !$saleIsTest) {
+            fail('Refusing to finalize a live sale with a Xendit Test Mode payment session.', 409);
         }
 
         // Verify remote reference, currency, and amount strictly against DB
@@ -562,9 +607,9 @@ function xendit_finalize_sale(
             ]);
         }
 
-        // 2. Deduct inventory once (deduct_sale_inventory skips any already-deducted sale_item_id).
+        // 2. Deduct inventory once (matching the sale's exact branch_id and is_test_data flag).
         //    Payment is already captured by Xendit and stock was validated before checkout creation.
-        deduct_sale_inventory($pdo, $saleId, (int)$sale['employee_id'], $sale['receipt_no'], true);
+        deduct_sale_inventory($pdo, $saleId, (int)$sale['employee_id'], $sale['receipt_no'], true, $saleBranchId, $saleIsTest);
 
         // 3. Transition sale to completed
         $updSale = $pdo->prepare("UPDATE sale SET sale_status = 'completed' WHERE sale_id = ?");
@@ -612,7 +657,8 @@ function xendit_finalize_sale(
             'Confirmed Xendit Test payment for ' . $sale['receipt_no'] .
             ' (PHP ' . number_format(from_cents($expectedCents), 2) .
             ($channel ? ", $channel" : '') . ", via $triggerSource)",
-            $pdo
+            $pdo,
+            $saleBranchId
         );
 
         $freshStmt = $pdo->prepare('SELECT * FROM xendit_payment_session WHERE xendit_session_id = ?');
@@ -656,6 +702,9 @@ function xendit_sync_session_from_api(array $sessionRow, string $triggerSource, 
             $eventName,
             $auditActor
         );
+        if (!empty($finalized['ignored_archived_test'])) {
+            fail('Archived unassigned test transactions are read-only.', 409);
+        }
         return [
             'session' => $finalized['session'],
             'sale_id' => $finalized['sale_id'],
@@ -716,12 +765,41 @@ function handle_xendit_session_create(): never {
         fail('Enter a valid customer email address or leave it blank.');
     }
 
+    assert_branch_schema_consistent();
+    $hasBranch = branch_feature_ready();
+    $hasSaleTestCol = sale_has_test_data_column();
+    $hasMovTestCol = movement_has_test_data_column();
+    $viewBranchId = resolve_catalog_view_branch($user, $in);
+
+    // Pre-validate concrete write branch for new orders before any Xendit or DB work
+    $requestedWriteBranchId = null;
+    if (!$retrySaleId || $retrySaleId <= 0) {
+        $requestedWriteBranchId = $hasBranch ? resolve_write_branch_id($user, $in['branch_id'] ?? null) : null;
+    }
+
     // Idempotency check on client_request_id BEFORE creating anything new
     if ($clientRequestId !== null) {
         $dupStmt = db()->prepare('SELECT * FROM xendit_payment_session WHERE client_request_id = ? LIMIT 1');
         $dupStmt->execute([$clientRequestId]);
         $existing = $dupStmt->fetch();
         if ($existing) {
+            if ($hasBranch) {
+                $existingSaleStmt = db()->prepare('SELECT branch_id FROM sale WHERE sale_id = ? LIMIT 1');
+                $existingSaleStmt->execute([(int)$existing['sale_id']]);
+                $existingSaleRow = $existingSaleStmt->fetch();
+                if ($existingSaleRow) {
+                    $existingBranchId = $existingSaleRow['branch_id'] !== null
+                        ? (int)$existingSaleRow['branch_id']
+                        : null;
+                    assert_record_branch_access($user, $existingBranchId);
+                    if ($existingBranchId === null) {
+                        fail('Archived unassigned test transactions cannot be retried or modified.', 409);
+                    }
+                    if ($requestedWriteBranchId !== null && $existingBranchId !== $requestedWriteBranchId) {
+                        fail('This checkout request token was already used for another branch. Refresh and try again.', 409);
+                    }
+                }
+            }
             if ($existing['session_status'] === 'COMPLETED') {
                 fail('This checkout request has already been paid. Check Sales History.', 409);
             }
@@ -731,24 +809,42 @@ function handle_xendit_session_create(): never {
                     'sale_id' => (int)$existing['sale_id'],
                     'session' => xendit_session_row($existing),
                     'payment_link_url' => $existing['payment_link_url'],
-                    'sales' => list_sales(),
-                    'movements' => list_movements(),
-                ] + catalog_snapshot());
+                    'sales' => list_sales(300, $viewBranchId, 'live'),
+                    'movements' => list_movements(300, $viewBranchId, 'live'),
+                ] + catalog_snapshot($viewBranchId, $user['role'] === 'owner'));
             }
         }
     }
 
     // Phase 1: Validate inventory, calculate authoritative server-side totals, and persist pending sale + session
     try {
-        $prepared = tx(function (PDO $pdo) use ($user, $in, $retrySaleId, $clientRequestId, $allowOverride) {
+        $prepared = tx(function (PDO $pdo) use ($user, $in, $retrySaleId, $clientRequestId, $allowOverride, $hasBranch, $hasSaleTestCol, $hasMovTestCol, $requestedWriteBranchId) {
         $now = now_sql();
         $expiryMins = xendit_session_expiry_minutes();
 
         if ($retrySaleId && $retrySaleId > 0) {
-            $saleStmt = $pdo->prepare('SELECT sale_id, receipt_no, sale_status, discount FROM sale WHERE sale_id = ? FOR UPDATE');
+            $saleCols = 'sale_id, receipt_no, sale_status, discount'
+                . ($hasBranch ? ', branch_id' : '')
+                . ($hasSaleTestCol ? ', is_test_data' : '');
+            $saleStmt = $pdo->prepare("SELECT {$saleCols} FROM sale WHERE sale_id = ? FOR UPDATE");
             $saleStmt->execute([$retrySaleId]);
             $sale = $saleStmt->fetch();
             if (!$sale) fail('Sale not found.', 404);
+            $saleBranchId = ($hasBranch && isset($sale['branch_id']) && $sale['branch_id'] !== null)
+                ? (int)$sale['branch_id']
+                : null;
+            if ($hasBranch) {
+                assert_record_branch_access($user, $saleBranchId);
+                if ($saleBranchId === null) {
+                    fail('Archived unassigned test transactions are read-only and cannot be retried.', 409);
+                }
+                if (isset($in['branch_id']) && $in['branch_id'] !== '' && $in['branch_id'] !== 'all' && (int)$in['branch_id'] !== $saleBranchId) {
+                    fail('Selected branch does not match this pending sale branch.', 422);
+                }
+            }
+            if ($hasSaleTestCol && (int)$sale['is_test_data'] !== 1) {
+                fail('Xendit Test Mode cannot be attached to a genuine live sale. Complete live draft sales using standard payment methods.', 409);
+            }
             if ($sale['sale_status'] === 'completed') {
                 fail('This sale is already completed and paid.', 409);
             }
@@ -778,7 +874,14 @@ function handle_xendit_session_create(): never {
                 fail('Cannot create Xendit checkout for a sale with no items.');
             }
 
-            $chkStock = $pdo->prepare('SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?');
+            $stockSql = 'SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?';
+            if ($hasBranch && $saleBranchId !== null) {
+                $stockSql .= ' AND branch_id = ?';
+            }
+            if ($hasMovTestCol) {
+                $stockSql .= ' AND is_test_data = 0';
+            }
+            $chkStock = $pdo->prepare($stockSql);
             $subtotalCents = 0;
             $itemCount = 0;
             $itemLabels = [];
@@ -786,7 +889,8 @@ function handle_xendit_session_create(): never {
                 $variantId = (int)$it['variant_id'];
                 $qty = (int)$it['qty'];
                 if (!$allowOverride) {
-                    $chkStock->execute([$variantId]);
+                    $chkParams = ($hasBranch && $saleBranchId !== null) ? [$variantId, $saleBranchId] : [$variantId];
+                    $chkStock->execute($chkParams);
                     $stock = (int)$chkStock->fetchColumn();
                     if ($stock < $qty) {
                         fail("Insufficient stock for {$it['product_name']} ({$it['variant_name']}): $stock on hand, $qty needed.");
@@ -830,6 +934,7 @@ function handle_xendit_session_create(): never {
 
             return [
                 'sale_id' => $retrySaleId,
+                'branch_id' => $saleBranchId,
                 'receipt_no' => $receiptNo,
                 'xendit_session_id' => $xenditSessionId,
                 'reference_id' => $referenceId,
@@ -855,7 +960,14 @@ function handle_xendit_session_create(): never {
              WHERE pv.variant_id = ?
              LIMIT 1'
         );
-        $chkStock = $pdo->prepare('SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?');
+        $stockSql = 'SELECT COALESCE(SUM(qty_change), 0) FROM inventory_movement WHERE variant_id = ?';
+        if ($hasBranch && $requestedWriteBranchId !== null) {
+            $stockSql .= ' AND branch_id = ?';
+        }
+        if ($hasMovTestCol) {
+            $stockSql .= ' AND is_test_data = 0';
+        }
+        $chkStock = $pdo->prepare($stockSql);
 
         $validatedItems = [];
         $seenVariants = [];
@@ -882,7 +994,8 @@ function handle_xendit_session_create(): never {
             }
 
             if (!$allowOverride) {
-                $chkStock->execute([$variantId]);
+                $chkParams = ($hasBranch && $requestedWriteBranchId !== null) ? [$variantId, $requestedWriteBranchId] : [$variantId];
+                $chkStock->execute($chkParams);
                 $stock = (int)$chkStock->fetchColumn();
                 if ($stock < $qty) {
                     fail("Insufficient stock for {$v['product_name']} ({$v['variant_name']}): $stock on hand, $qty needed.");
@@ -916,11 +1029,32 @@ function handle_xendit_session_create(): never {
         $totalDue = from_cents($totalCents);
 
         $receiptNo = next_receipt_no($pdo);
-        $insSale = $pdo->prepare(
-            "INSERT INTO sale (receipt_no, sale_date, vendor_id, employee_id, sale_status, discount)
-             VALUES (?, ?, NULL, ?, 'draft', ?)"
-        );
-        $insSale->execute([$receiptNo, $now, $user['employee_id'], $discount]);
+        // Xendit Test Mode demos must ALWAYS be marked is_test_data = 1 so they never inflate live reports
+        if ($hasBranch && $hasSaleTestCol) {
+            $insSale = $pdo->prepare(
+                "INSERT INTO sale (receipt_no, sale_date, vendor_id, employee_id, branch_id, sale_status, discount, is_test_data)
+                 VALUES (?, ?, NULL, ?, ?, 'draft', ?, 1)"
+            );
+            $insSale->execute([$receiptNo, $now, $user['employee_id'], $requestedWriteBranchId, $discount]);
+        } elseif ($hasBranch) {
+            $insSale = $pdo->prepare(
+                "INSERT INTO sale (receipt_no, sale_date, vendor_id, employee_id, branch_id, sale_status, discount)
+                 VALUES (?, ?, NULL, ?, ?, 'draft', ?)"
+            );
+            $insSale->execute([$receiptNo, $now, $user['employee_id'], $requestedWriteBranchId, $discount]);
+        } elseif ($hasSaleTestCol) {
+            $insSale = $pdo->prepare(
+                "INSERT INTO sale (receipt_no, sale_date, vendor_id, employee_id, sale_status, discount, is_test_data)
+                 VALUES (?, ?, NULL, ?, 'draft', ?, 1)"
+            );
+            $insSale->execute([$receiptNo, $now, $user['employee_id'], $discount]);
+        } else {
+            $insSale = $pdo->prepare(
+                "INSERT INTO sale (receipt_no, sale_date, vendor_id, employee_id, sale_status, discount)
+                 VALUES (?, ?, NULL, ?, 'draft', ?)"
+            );
+            $insSale->execute([$receiptNo, $now, $user['employee_id'], $discount]);
+        }
         $saleId = (int)$pdo->lastInsertId();
 
         $insItem = $pdo->prepare(
@@ -947,6 +1081,7 @@ function handle_xendit_session_create(): never {
 
         return [
             'sale_id' => $saleId,
+            'branch_id' => $requestedWriteBranchId,
             'receipt_no' => $receiptNo,
             'xendit_session_id' => $xenditSessionId,
             'reference_id' => $referenceId,
@@ -958,6 +1093,9 @@ function handle_xendit_session_create(): never {
         });
     } catch (PDOException $e) {
         if (is_duplicate($e)) {
+            if (str_contains($e->getMessage(), 'uq_sale_receipt_no')) {
+                fail('Receipt number conflict from a simultaneous checkout. Please try again.', 409);
+            }
             fail('This Xendit checkout request was already submitted. Check Sales History before retrying.', 409);
         }
         throw $e;
@@ -1023,6 +1161,8 @@ function handle_xendit_session_create(): never {
             'sweetsync_sale_id' => (string)$prepared['sale_id'],
             'sweetsync_receipt_no' => $prepared['receipt_no'],
             'sweetsync_reference_id' => $prepared['reference_id'],
+            'sweetsync_branch_id' => $prepared['branch_id'] !== null ? (string)$prepared['branch_id'] : '',
+            'sweetsync_is_test_data' => '1',
             'sweetsync_requested_method' => $preferredMethod ?? 'any',
             'environment' => 'test_mode',
         ],
@@ -1138,15 +1278,19 @@ function handle_xendit_session_create(): never {
         ' (PHP ' . number_format($prepared['amount'], 2) .
         ($preferredMethod ? ", method=$preferredMethod" : '') .
         ($appliedChannels ? ', channels=' . implode('/', $appliedChannels) : ', channels=all-enabled') .
-        ', ' . $prepared['reference_id'] . ')'
+        ', ' . $prepared['reference_id'] . ')',
+        null,
+        $prepared['branch_id'] ?? null
     );
 
     $freshStmt = db()->prepare('SELECT * FROM xendit_payment_session WHERE xendit_session_id = ?');
     $freshStmt->execute([$prepared['xendit_session_id']]);
     $sessionData = xendit_session_row($freshStmt->fetch());
 
+    $refreshBranchId = resolve_catalog_view_branch($user, $in);
     ok([
         'sale_id' => $prepared['sale_id'],
+        'branch_id' => $prepared['branch_id'] ?? null,
         'receipt_no' => $prepared['receipt_no'],
         'session' => $sessionData,
         'payment_link_url' => $paymentLinkUrl,
@@ -1154,9 +1298,9 @@ function handle_xendit_session_create(): never {
         'allowed_payment_channels' => $appliedChannels,
         'channel_fallback' => $channelFallback,
         'channel_fallback_reason' => $channelFallback ? $channelFallbackReason : null,
-        'sales' => list_sales(),
-        'movements' => list_movements(),
-    ] + catalog_snapshot(), 201);
+        'sales' => list_sales(300, $refreshBranchId, 'live'),
+        'movements' => list_movements(300, $refreshBranchId, 'live'),
+    ] + catalog_snapshot($refreshBranchId, $user['role'] === 'owner'), 201);
 }
 
 /**
@@ -1169,9 +1313,11 @@ function handle_xendit_session_verify(): never {
     if (!xendit_table_exists()) {
         fail('Xendit database table is not installed yet.', 503);
     }
+    assert_branch_schema_consistent();
     xendit_require_test_key();
 
     $in = body();
+    $viewBranchId = resolve_catalog_view_branch($user, $in);
     $saleId = int_value($in['sale_id'] ?? null);
     $referenceId = str_field($in, 'reference_id', 100, false, 'Reference ID');
 
@@ -1192,46 +1338,54 @@ function handle_xendit_session_verify(): never {
         fail('No Xendit payment session found for this sale.', 404);
     }
 
-    // If session is already COMPLETED and sale is completed, return current snapshot immediately
-    $saleChk = $pdo->prepare('SELECT sale_status FROM sale WHERE sale_id = ? LIMIT 1');
+    $hasBranch = branch_feature_ready();
+    $hasSaleTestCol = sale_has_test_data_column();
+    $saleCols = 'sale_status'
+        . ($hasBranch ? ', branch_id' : '')
+        . ($hasSaleTestCol ? ', is_test_data' : '');
+    $saleChk = $pdo->prepare("SELECT {$saleCols} FROM sale WHERE sale_id = ? LIMIT 1");
     $saleChk->execute([(int)$sessionRow['sale_id']]);
-    $saleStatus = (string)$saleChk->fetchColumn();
+    $saleInfo = $saleChk->fetch();
+    if (!$saleInfo) {
+        fail('Sale not found for this Xendit payment session.', 404);
+    }
+
+    if ($hasBranch) {
+        $saleBranchId = $saleInfo['branch_id'] !== null ? (int)$saleInfo['branch_id'] : null;
+        assert_record_branch_access($user, $saleBranchId);
+        if ($saleBranchId === null) {
+            fail('Archived unassigned test transactions are read-only and cannot be verified or modified.', 409);
+        }
+    }
+    if ($hasSaleTestCol && (int)$saleInfo['is_test_data'] !== 1) {
+        fail('Live sales cannot be verified against a Xendit Test Mode session.', 409);
+    }
+
+    $saleStatus = (string)$saleInfo['sale_status'];
 
     if ($sessionRow['session_status'] === 'COMPLETED' && $saleStatus === 'completed') {
-        $sales = list_sales();
-        $matchedSale = null;
-        foreach ($sales as $s) {
-            if ($s['sale_id'] === (int)$sessionRow['sale_id']) {
-                $matchedSale = $s;
-                break;
-            }
-        }
+        $sales = list_sales(300, $viewBranchId, 'live');
+        $matchedSale = find_sale_by_id((int)$sessionRow['sale_id']);
         ok([
             'sale_id' => (int)$sessionRow['sale_id'],
             'session' => xendit_session_row($sessionRow),
             'sale' => $matchedSale,
             'sales' => $sales,
-            'movements' => list_movements(),
-        ] + catalog_snapshot());
+            'movements' => list_movements(300, $viewBranchId, 'live'),
+        ] + catalog_snapshot($viewBranchId, $user['role'] === 'owner'));
     }
 
     $synced = xendit_sync_session_from_api($sessionRow, 'return_verify', $user);
-    $sales = list_sales();
-    $matchedSale = null;
-    foreach ($sales as $s) {
-        if ($s['sale_id'] === $synced['sale_id']) {
-            $matchedSale = $s;
-            break;
-        }
-    }
+    $sales = list_sales(300, $viewBranchId, 'live');
+    $matchedSale = find_sale_by_id($synced['sale_id']);
 
     ok([
         'sale_id' => $synced['sale_id'],
         'session' => $synced['session'],
         'sale' => $matchedSale,
         'sales' => $sales,
-        'movements' => list_movements(),
-    ] + catalog_snapshot());
+        'movements' => list_movements(300, $viewBranchId, 'live'),
+    ] + catalog_snapshot($viewBranchId, $user['role'] === 'owner'));
 }
 
 /**
@@ -1284,6 +1438,7 @@ function handle_xendit_webhook(): never {
     if (!xendit_table_exists()) {
         fail('Xendit database table is not installed yet.', 503);
     }
+    assert_branch_schema_consistent();
 
     $rawBody = file_get_contents('php://input') ?: '';
     $payload = json_decode($rawBody, true);
@@ -1328,6 +1483,31 @@ function handle_xendit_webhook(): never {
     }
 
     $xenditSessionId = (int)$sessionRow['xendit_session_id'];
+
+    // Check E: Freeze unassigned archived test sales and ignore live sales in Test Mode webhooks
+    if (branch_feature_ready()) {
+        $hasSaleTestCol = sale_has_test_data_column();
+        $cols = 'branch_id' . ($hasSaleTestCol ? ', is_test_data' : '');
+        $saleBrStmt = $pdo->prepare("SELECT {$cols} FROM sale WHERE sale_id = ? LIMIT 1");
+        $saleBrStmt->execute([(int)$sessionRow['sale_id']]);
+        $saleBrRow = $saleBrStmt->fetch();
+        if (!$saleBrRow || $saleBrRow['branch_id'] === null) {
+            ok([
+                'received' => true,
+                'ignored' => true,
+                'sale_id' => (int)$sessionRow['sale_id'],
+                'message' => 'Archived unassigned test transaction is frozen and untouched.',
+            ]);
+        }
+        if ($hasSaleTestCol && (int)$saleBrRow['is_test_data'] !== 1) {
+            ok([
+                'received' => true,
+                'ignored' => true,
+                'sale_id' => (int)$sessionRow['sale_id'],
+                'message' => 'Live sale ignored by Xendit Test Mode webhook.',
+            ]);
+        }
+    }
 
     // Store payment_id / payment_request_id / payment_channel immediately if present on any event
     $incomingPaymentId = isset($data['payment_id']) && is_string($data['payment_id']) && trim($data['payment_id']) !== ''
@@ -1388,6 +1568,14 @@ function handle_xendit_webhook(): never {
                     $merged['payment_request_id'] = $incomingReqId;
                 }
                 $finalized = xendit_finalize_sale($xenditSessionId, $merged, 'webhook', $event !== '' ? $event : 'payment_session.completed');
+                if (!empty($finalized['ignored_archived_test'])) {
+                    ok([
+                        'received' => true,
+                        'ignored' => true,
+                        'sale_id' => $finalized['sale_id'],
+                        'message' => 'Archived unassigned test transaction is frozen and untouched.',
+                    ]);
+                }
                 ok([
                     'received' => true,
                     'reconciled' => true,
@@ -1401,6 +1589,14 @@ function handle_xendit_webhook(): never {
         // Fallback if live fetch failed transiently on a verified payment_session.completed webhook
         if ($event === 'payment_session.completed' && $remoteStatus === 'COMPLETED') {
             $finalized = xendit_finalize_sale($xenditSessionId, $data, 'webhook', $event);
+            if (!empty($finalized['ignored_archived_test'])) {
+                ok([
+                    'received' => true,
+                    'ignored' => true,
+                    'sale_id' => $finalized['sale_id'],
+                    'message' => 'Archived unassigned test transaction is frozen and untouched.',
+                ]);
+            }
             ok([
                 'received' => true,
                 'reconciled' => true,

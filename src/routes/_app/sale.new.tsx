@@ -11,6 +11,7 @@ import {
   CreditCard,
   ExternalLink,
   Loader2,
+  MapPin,
   Minus,
   Plus,
   ReceiptText,
@@ -112,6 +113,12 @@ function NewSalePage() {
     xenditEnabled,
     xenditKeyConfigured,
     xenditTableReady,
+    branchEnabled,
+    branches,
+    activeBranchId,
+    activeBranch,
+    branchSwitching,
+    setActiveBranchId,
     categories,
     products,
     variants,
@@ -150,8 +157,56 @@ function NewSalePage() {
   const handledReturnRef = useRef<string | null>(null)
 
   const isOwner = user?.role === 'owner'
+  const isOwnerAllBranches =
+    branchEnabled && isOwner && activeBranchId === 'all'
+  const targetBranchId = branchEnabled
+    ? isOwner
+      ? typeof activeBranchId === 'number'
+        ? activeBranchId
+        : undefined
+      : (user?.branchId ?? undefined)
+    : undefined
+  const activeBranchLabel = isOwner
+    ? isOwnerAllBranches
+      ? 'Select a branch before checkout'
+      : (activeBranch?.branch_name ?? 'Branch selected')
+    : (user?.branchName ?? user?.branchCode ?? 'Assigned branch')
   const onlineMethod = isXenditMethod(paymentMethod) ? paymentMethod : null
   const useXenditFlow = onlineMethod !== null && !manualFallback
+
+  const handleSelectBranchForSale = async (branchId: number) => {
+    const branchLabel =
+      branches.find((b) => b.branch_id === branchId)?.branch_name ??
+      'selected branch'
+    try {
+      await setActiveBranchId(branchId)
+      if (!(override && isOwner)) {
+        let clamped = false
+        setCart((prev) => {
+          const next: Record<number, number> = {}
+          for (const [idStr, qty] of Object.entries(prev)) {
+            const variantId = Number(idStr)
+            const variant = variants.find((v) => v.variant_id === variantId)
+            const branchStock =
+              variant?.branch_stocks?.[branchId] ?? variant?.stock_qty ?? 0
+            const allowed = Math.max(0, Math.min(qty, branchStock))
+            if (allowed > 0) next[variantId] = allowed
+            if (allowed !== qty) clamped = true
+          }
+          return next
+        })
+        if (clamped) {
+          toast.info(
+            `Cart quantities adjusted to available stock at ${branchLabel}.`,
+          )
+        }
+      }
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Unable to switch branch.',
+      )
+    }
+  }
 
   useEffect(() => {
     if (!ready || !user || typeof window === 'undefined') return
@@ -191,7 +246,7 @@ function NewSalePage() {
           setReceipt(res.sale)
           toast.success(`Xendit payment confirmed · ${res.sale.receipt_no}`, {
             description:
-              'Payment verified, inventory deducted, and receipt saved to MySQL.',
+              'Payment verified in Test Mode. Receipt saved cleanly and excluded from live branch sales and stock reports.',
           })
         } else if (res.session.session_status === 'EXPIRED') {
           toast.warning('Xendit checkout session expired before payment.')
@@ -444,6 +499,12 @@ function NewSalePage() {
 
   const submit = async () => {
     if (submittingRef.current) return
+    if (branchEnabled && !targetBranchId) {
+      toast.error(
+        'Select Cabiao Branch or Pampanga Branch before recording a sale.',
+      )
+      return
+    }
     if (!lines.length) {
       toast.error('Add at least one product variant to the order.')
       return
@@ -460,6 +521,7 @@ function NewSalePage() {
       setSubmitting(true)
       try {
         const res = await startXenditCheckout({
+          branch_id: targetBranchId,
           items: lines.map((line) => ({
             variant_id: line.variant.variant_id,
             qty: line.qty,
@@ -503,6 +565,7 @@ function NewSalePage() {
     setSubmitting(true)
     try {
       const created = await recordSale({
+        branch_id: targetBranchId,
         items: lines.map((line) => ({
           variant_id: line.variant.variant_id,
           qty: line.qty,
@@ -547,6 +610,48 @@ function NewSalePage() {
           ) : null
         }
       />
+
+      {isOwnerAllBranches ? (
+        <div
+          role="region"
+          aria-label="Select branch for walk-in sale"
+          className="mt-4 flex flex-col gap-3 rounded-xl border border-warning/40 bg-warning-soft/50 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <MapPin className="mt-0.5 h-4.5 w-4.5 shrink-0 text-warning" />
+            <div>
+              <p className="text-[14px] font-semibold">
+                Select an operating branch before recording this sale
+              </p>
+              <p className="text-[12.5px] text-muted-foreground">
+                You are currently viewing <strong>All Branches</strong>. Pick
+                which branch counter is fulfilling this transaction so stock
+                deducts from the right store.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {branches.map((b) => (
+              <Button
+                key={b.branch_id}
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={branchSwitching}
+                onClick={() => void handleSelectBranchForSale(b.branch_id)}
+                className="bg-card font-semibold"
+              >
+                {branchSwitching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Building2 className="h-3.5 w-3.5 text-primary" />
+                )}
+                Use {b.branch_name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {xenditBanner ? (
         <div
@@ -970,6 +1075,7 @@ function NewSalePage() {
                 </h2>
                 <p className="truncate text-[12px] text-muted-foreground">
                   Cashier: {user?.name}
+                  {branchEnabled ? ` · ${activeBranchLabel}` : ''}
                 </p>
               </div>
             </div>
@@ -1218,6 +1324,14 @@ function NewSalePage() {
                   </div>
                 ) : null}
 
+                {!manualFallback ? (
+                  <p className="text-[11.5px] text-muted-foreground">
+                    Xendit Test Mode demos are saved as test records (
+                    <code>is_test_data = 1</code>) and excluded from live sales,
+                    inventory, and financial reports.
+                  </p>
+                ) : null}
+
                 <label className="flex items-center justify-between gap-3 border-t border-primary/15 pt-2.5 text-[12px] font-medium text-muted-foreground">
                   <span>Use manual reference fallback instead of Xendit</span>
                   <Switch
@@ -1315,6 +1429,9 @@ function NewSalePage() {
               disabled={
                 !lines.length ||
                 submitting ||
+                isOwnerAllBranches ||
+                branchSwitching ||
+                (branchEnabled && !targetBranchId) ||
                 (useXenditFlow &&
                   (totalDue <= 0 || (backendConnected && !xenditEnabled)))
               }

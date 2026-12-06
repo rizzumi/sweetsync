@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ClipboardList,
   Download,
+  Info,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -45,6 +46,7 @@ const ENTITY_LABELS: Record<string, string> = {
   product_variant: 'Variants / SKUs',
   vendor: 'Vendors',
   employee: 'Employees',
+  branch: 'Branches',
 }
 
 function actionBadgeTone(action: string): string {
@@ -68,7 +70,7 @@ function formatActionLabel(action: string): string {
 }
 
 function AuditLogPage() {
-  const { user } = useSweetSync()
+  const { user, branchEnabled, activeBranchId, activeBranch } = useSweetSync()
   const [logs, setLogs] = useState<DbAuditLog[]>([])
   const [auditEnabled, setAuditEnabled] = useState(true)
   const [loading, setLoading] = useState(true)
@@ -83,7 +85,7 @@ function AuditLogPage() {
     if (user?.role !== 'owner') return
     let cancelled = false
     api
-      .auditLogs()
+      .auditLogs({ branch_id: activeBranchId })
       .then((res) => {
         if (cancelled) return
         setAuditEnabled(res.audit_enabled)
@@ -102,13 +104,15 @@ function AuditLogPage() {
     return () => {
       cancelled = true
     }
-  }, [user?.role])
+  }, [user?.role, activeBranchId])
 
   const handleRefresh = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await api.auditLogs()
+      const res = await api.auditLogs({
+        branch_id: activeBranchId,
+      })
       setAuditEnabled(res.audit_enabled)
       setLogs(res.logs)
       toast.success('Audit log refreshed.')
@@ -120,7 +124,7 @@ function AuditLogPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [activeBranchId])
 
   const employeeOptions = useMemo(() => {
     const names = new Set<string>()
@@ -173,6 +177,7 @@ function AuditLogPage() {
       [
         'Audit ID',
         'Timestamp',
+        ...(branchEnabled ? ['Branch'] : []),
         'Employee',
         'Role',
         'Action',
@@ -183,6 +188,9 @@ function AuditLogPage() {
       filtered.map((log) => [
         log.audit_id,
         log.created_at,
+        ...(branchEnabled
+          ? [log.branch_name ?? log.branch_code ?? 'Shared / Historical']
+          : []),
         log.employee_name,
         log.employee_role,
         log.action_type,
@@ -342,6 +350,18 @@ function AuditLogPage() {
           </div>
         </div>
 
+        {branchEnabled && activeBranchId !== 'all' ? (
+          <div className="flex items-center gap-2 border-b bg-muted/30 px-5 py-2.5 text-[12.5px] text-muted-foreground">
+            <Info className="h-4 w-4 shrink-0 text-primary" />
+            <span>
+              Filtering by{' '}
+              <strong>{activeBranch?.branch_name ?? 'selected branch'}</strong>.
+              Historical pre-branch records and shared catalog/login entries
+              without a branch appear under <strong>All Branches</strong>.
+            </span>
+          </div>
+        ) : null}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[14px]">
             <thead className="border-b bg-muted/40 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -395,6 +415,13 @@ function AuditLogPage() {
                       >
                         {formatActionLabel(log.action_type)}
                       </span>
+                      {branchEnabled ? (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          <span className="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
+                            {log.branch_code ?? 'Shared / Historical'}
+                          </span>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="whitespace-nowrap px-5 py-3.5 text-[13px]">
                       <span className="font-medium">

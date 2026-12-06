@@ -362,7 +362,6 @@ function DashboardPage() {
           day: 'numeric',
         })}
         title={`${greeting(now)}, ${firstName}`}
-        description="Live overview of counter sales, variant stock levels, and supplier records from MySQL."
         actions={
           <>
             <Tabs

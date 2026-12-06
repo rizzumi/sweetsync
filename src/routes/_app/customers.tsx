@@ -149,7 +149,6 @@ function VendorsPage() {
       <PageHeader
         eyebrow="Catalog · Suppliers"
         title="Vendor Management"
-        description="Directory of approved ingredient, packaging, and raw-material suppliers for Aying's Homemade Pastillas."
         actions={
           <>
             <Button

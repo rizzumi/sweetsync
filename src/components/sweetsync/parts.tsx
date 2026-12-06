@@ -27,7 +27,12 @@ export function PageHeader({
             {eyebrow}
           </p>
         ) : null}
-        <h1 className="mt-1 text-[23px] font-bold leading-tight tracking-tight sm:text-[28px] lg:text-[32px]">
+        <h1
+          className={cn(
+            eyebrow && 'mt-1',
+            'text-[23px] font-bold leading-tight tracking-tight sm:text-[28px] lg:text-[32px]',
+          )}
+        >
           {title}
         </h1>
         {description ? (

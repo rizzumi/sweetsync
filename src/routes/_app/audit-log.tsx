@@ -199,7 +199,6 @@ function AuditLogPage() {
       <PageHeader
         eyebrow="Administration · Accountability"
         title="Audit Log"
-        description="Owner-only trail of employee logins, catalog updates, inventory adjustments, vendor changes, and sales."
         actions={
           <>
             <Button

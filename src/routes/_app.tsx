@@ -291,7 +291,7 @@ function TopBar({
 }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const { variants, sales, settings, getVariantThreshold } = useSweetSync()
+  const { variants, sales, getVariantThreshold } = useSweetSync()
   const current = findNavItem(location.pathname)
   const lowStock = variants.filter(
     (v) => v.is_active && v.stock_qty <= getVariantThreshold(v.variant_id),
@@ -312,9 +312,6 @@ function TopBar({
       <div className="min-w-0 flex-1">
         <p className="truncate text-[16px] font-semibold leading-tight sm:text-[17px]">
           {current?.label ?? 'SweetSync'}
-        </p>
-        <p className="hidden truncate text-[13px] text-muted-foreground sm:block">
-          {current?.description ?? settings.name}
         </p>
       </div>
 

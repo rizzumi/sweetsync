@@ -147,7 +147,6 @@ function UsersPage() {
       <PageHeader
         eyebrow="Administration"
         title="Users & Roles"
-        description="Create and manage employee accounts for the owner and staff in the MySQL employee table."
       />
       <div className="grid gap-5 sm:gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.85fr)]">
         <section className="min-w-0 space-y-3 sm:space-y-3.5">

@@ -254,7 +254,6 @@ function SettingsPage() {
       <PageHeader
         eyebrow="Administration"
         title="Settings & Account"
-        description="Configure business branding, receipt formatting, inventory thresholds, and your employee account."
       />
 
       <div className="grid gap-5 sm:gap-6 xl:grid-cols-[1.35fr_1fr]">

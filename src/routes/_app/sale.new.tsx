@@ -538,7 +538,6 @@ function NewSalePage() {
       <PageHeader
         eyebrow="Sales Counter · Walk-in POS"
         title="Record New Sale"
-        description="Select product variants to ring up a walk-in transaction. Inventory is deducted automatically when completed."
         actions={
           isOwner ? (
             <label className="flex items-center gap-2.5 rounded-full border bg-card px-4 py-2 text-[13.5px] font-medium">

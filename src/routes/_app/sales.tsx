@@ -278,7 +278,6 @@ function SalesHistoryPage() {
       <PageHeader
         eyebrow="Counter"
         title="Sales History"
-        description="Every recorded walk-in transaction and receipt from the MySQL sale table."
         actions={
           <>
             <Button

@@ -90,11 +90,7 @@ function SignInPage() {
           <h1 className="mt-6 font-script text-[74px] font-normal leading-none text-sidebar-foreground xl:text-[86px]">
             SweetSync
           </h1>
-          <p className="mt-4 max-w-xl text-[16.5px] leading-relaxed text-sidebar-foreground/85">
-            One unified counter for sales, product variants, supplier vendors,
-            inventory movements, and financial reports for the family business.
-          </p>
-          <div className="mt-8 grid gap-3.5 sm:grid-cols-3">
+          <div className="mt-6 grid gap-3.5 sm:grid-cols-3">
             {HIGHLIGHTS.map((item) => (
               <div
                 key={item.label}

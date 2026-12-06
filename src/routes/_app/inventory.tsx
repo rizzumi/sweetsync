@@ -245,7 +245,6 @@ function InventoryPage() {
       <PageHeader
         eyebrow="Catalog · Stock Ledger"
         title="Inventory Management"
-        description="Current stock per product variant is calculated directly from inventory_movement records."
         actions={
           <>
             <Button variant="outline" onClick={exportStockCsv}>

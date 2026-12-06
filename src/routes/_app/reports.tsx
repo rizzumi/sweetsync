@@ -263,7 +263,6 @@ function ReportsPage() {
       <PageHeader
         eyebrow="Insights · Business Analytics"
         title="Sales & Inventory Reports"
-        description={`Live metrics calculated from actual MySQL transactions (${formatDate(start.toISOString())} – ${formatDate(end.toISOString())}).`}
         actions={
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Button

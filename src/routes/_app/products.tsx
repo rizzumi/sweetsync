@@ -167,7 +167,6 @@ function ProductsPage() {
       <PageHeader
         eyebrow="Catalog · Products & SKUs"
         title="Products Management"
-        description="Manage Aying's Homemade Pastillas product catalog, categories, SKUs, variant pricing, and product photos."
         actions={
           isOwner ? (
             <>
